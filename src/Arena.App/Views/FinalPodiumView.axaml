@@ -1,0 +1,128 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:Arena.App.ViewModels"
+             x:Class="Arena.App.Views.FinalPodiumView"
+             x:DataType="vm:FinalPodiumViewModel"
+             mc:Ignorable="d">
+  <Grid Background="#F8FAFC">
+    <Grid Margin="28"
+          RowDefinitions="Auto,*,Auto"
+          ColumnDefinitions="1*,1*"
+          RowSpacing="18"
+          ColumnSpacing="18">
+      <Border Grid.ColumnSpan="2"
+              Padding="28"
+              Background="#ECFCCB"
+              BorderBrush="#84CC16"
+              BorderThickness="2"
+              CornerRadius="24">
+        <TextBlock FontSize="34"
+                   FontWeight="Bold"
+                   Foreground="#365314"
+                   Text="{Binding Heading}" />
+      </Border>
+
+      <Border Grid.Row="1"
+              Padding="22"
+              Background="#FFFFFF"
+              BorderBrush="#CBD5E1"
+              BorderThickness="1"
+              CornerRadius="20">
+        <StackPanel Spacing="12">
+          <TextBlock FontSize="22"
+                     FontWeight="SemiBold"
+                     Foreground="#0F172A"
+                     Text="Team Podium" />
+          <ItemsControl ItemsSource="{Binding TeamPodium}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:PodiumEntryViewModel">
+                <Border Margin="0,0,0,10"
+                        Padding="16"
+                        Background="#F8FAFC"
+                        BorderBrush="#E2E8F0"
+                        BorderThickness="1"
+                        CornerRadius="16">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <TextBlock FontSize="20"
+                               FontWeight="Bold"
+                               Foreground="#CA8A04"
+                               Text="{Binding Rank}" />
+                    <TextBlock Grid.Column="1"
+                               Margin="10,0,0,0"
+                               FontWeight="SemiBold"
+                               Foreground="#111827"
+                               Text="{Binding Name}" />
+                    <TextBlock Grid.Column="2"
+                               Foreground="#475569"
+                               Text="{Binding Detail}" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <Border Grid.Row="1"
+              Grid.Column="1"
+              Padding="22"
+              Background="#FFFFFF"
+              BorderBrush="#CBD5E1"
+              BorderThickness="1"
+              CornerRadius="20">
+        <StackPanel Spacing="12">
+          <TextBlock FontSize="22"
+                     FontWeight="SemiBold"
+                     Foreground="#0F172A"
+                     Text="Bettor Podium" />
+          <ItemsControl ItemsSource="{Binding BettorPodium}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:PodiumEntryViewModel">
+                <Border Margin="0,0,0,10"
+                        Padding="16"
+                        Background="#F8FAFC"
+                        BorderBrush="#E2E8F0"
+                        BorderThickness="1"
+                        CornerRadius="16">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <TextBlock FontSize="20"
+                               FontWeight="Bold"
+                               Foreground="#0F766E"
+                               Text="{Binding Rank}" />
+                    <TextBlock Grid.Column="1"
+                               Margin="10,0,0,0"
+                               FontWeight="SemiBold"
+                               Foreground="#111827"
+                               Text="{Binding Name}" />
+                    <TextBlock Grid.Column="2"
+                               Foreground="#475569"
+                               Text="{Binding Detail}" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <StackPanel Grid.Row="2"
+                  Grid.ColumnSpan="2"
+                  Orientation="Horizontal"
+                  HorizontalAlignment="Right"
+                  Spacing="12">
+        <Button Command="{Binding ViewHistoryCommand}"
+                Padding="16,10"
+                Background="#E2E8F0"
+                Foreground="#0F172A"
+                Content="History" />
+        <Button Command="{Binding HomeCommand}"
+                Padding="16,10"
+                Background="#0F172A"
+                Foreground="#F8FAFC"
+                Content="Home" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</UserControl>

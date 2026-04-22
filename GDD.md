@@ -53,7 +53,7 @@ To keep combat dynamic and allow for counter-play after every round (regardless 
 ### 3.2 Post-Game Recognition
 At the conclusion of the tournament, a dedicated screen displays:
 *   **Player Podium:** Top 3 teams (Finalists of the winner bracket, plus the winner of the loser bracket).
-*   **Spectator Podium:** Top 3 bettors based on accumulated virtual points.
+*   **Spectator Podium:** Top 3 bettors based on their ending tournament balance for that event.
 
 ---
 
@@ -70,6 +70,13 @@ When users are observing a match, the interface displays:
 *   **Top Drawer:**
     *   *Right:* The user's own profile / Username.
     *   *Left:* Display of the *Current Most Successful Bettor* (Leader of the meta-game).
+
+### 4.2 Betting Rules
+*   **Bet Type:** Spectators bet on the winner of the current round only.
+*   **Economy Scope:** Betting uses a tournament-local virtual balance rather than a persistent currency economy.
+*   **Payout Model:** Winning spectators are paid from the losing side's pool. For a winning bet with stake $s$, total winning stake $W$, and total losing stake $L$, the payout is $s + \lfloor s / W \times L \rfloor$.
+*   **Risk Profile:** Spectators may wager any amount up to their full current tournament balance, including all-in bets.
+*   **Podium Basis:** The spectator podium is ranked only by ending tournament balance for that tournament.
 
 ---
 

@@ -1,0 +1,140 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:Arena.App.ViewModels"
+             x:Class="Arena.App.Views.HostLobbyView"
+             x:DataType="vm:HostLobbyViewModel"
+             mc:Ignorable="d">
+  <ScrollViewer>
+    <Grid Margin="28"
+          RowDefinitions="Auto,Auto,*"
+          ColumnDefinitions="1.25*,0.75*"
+          RowSpacing="18"
+          ColumnSpacing="18">
+      <Border Grid.ColumnSpan="2"
+              Padding="28"
+              Background="#FFF7ED"
+              BorderBrush="#FB923C"
+              BorderThickness="2"
+              CornerRadius="24">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="10">
+            <TextBlock FontSize="34"
+                       FontWeight="Bold"
+                       Foreground="#0F172A"
+                       Text="Host Lobby" />
+            <TextBlock FontSize="16"
+                       Foreground="#334155"
+                       TextWrapping="Wrap"
+                       Text="{Binding StatusMessage}" />
+            <TextBlock FontSize="15"
+                       Foreground="#475569"
+                       Text="{Binding HostName, StringFormat='Host: {0}'}" />
+          </StackPanel>
+          <Border Grid.Column="1"
+                  Padding="18,14"
+                  VerticalAlignment="Center"
+                  Background="#0F172A"
+                  CornerRadius="18">
+            <StackPanel>
+              <TextBlock HorizontalAlignment="Center"
+                         Foreground="#94A3B8"
+                         Text="Join Code" />
+              <TextBlock HorizontalAlignment="Center"
+                         FontSize="30"
+                         FontWeight="Bold"
+                         Foreground="#F8FAFC"
+                         Text="{Binding JoinCode}" />
+            </StackPanel>
+          </Border>
+        </Grid>
+      </Border>
+
+      <Border Grid.Row="1"
+              Padding="22"
+              Background="#FFFFFF"
+              BorderBrush="#CBD5E1"
+              BorderThickness="1"
+              CornerRadius="20">
+        <StackPanel Spacing="12">
+          <TextBlock FontSize="20"
+                     FontWeight="SemiBold"
+                     Foreground="#0F172A"
+                     Text="Seeded Teams" />
+          <ItemsControl ItemsSource="{Binding Teams}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:TeamSummaryViewModel">
+                <Border Margin="0,0,0,10"
+                        Padding="16"
+                        Background="#F8FAFC"
+                        BorderBrush="#E2E8F0"
+                        BorderThickness="1"
+                        CornerRadius="16">
+                  <StackPanel Spacing="4">
+                    <TextBlock FontWeight="SemiBold"
+                               Foreground="#64748B"
+                               Text="{Binding SeedLabel}" />
+                    <TextBlock FontWeight="SemiBold"
+                               Foreground="#111827"
+                               Text="{Binding TeamName}" />
+                    <TextBlock Foreground="#475569"
+                               Text="{Binding Roster}" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <Border Grid.Row="1"
+              Grid.Column="1"
+              Padding="22"
+              Background="#FFFFFF"
+              BorderBrush="#CBD5E1"
+              BorderThickness="1"
+              CornerRadius="20">
+        <StackPanel Spacing="12">
+          <TextBlock FontSize="20"
+                     FontWeight="SemiBold"
+                     Foreground="#0F172A"
+                     Text="Spectators" />
+          <ItemsControl ItemsSource="{Binding Spectators}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="vm:SpectatorSummaryViewModel">
+                <Border Margin="0,0,0,10"
+                        Padding="14"
+                        Background="#F8FAFC"
+                        BorderBrush="#E2E8F0"
+                        BorderThickness="1"
+                        CornerRadius="14">
+                  <TextBlock Foreground="#334155"
+                             Text="{Binding Username}" />
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <StackPanel Grid.Row="2"
+                  Grid.ColumnSpan="2"
+                  Orientation="Horizontal"
+                  HorizontalAlignment="Right"
+                  Spacing="12">
+        <Button Command="{Binding BackCommand}"
+                Padding="16,10"
+                Background="#E2E8F0"
+                Foreground="#0F172A"
+                Content="Back Home" />
+        <Button Command="{Binding StartTournamentCommand}"
+                IsEnabled="{Binding CanStartTournament}"
+                Padding="16,10"
+                Background="#0F766E"
+                Foreground="#F8FAFC"
+                Content="Start Tournament" />
+      </StackPanel>
+    </Grid>
+  </ScrollViewer>
+</UserControl>

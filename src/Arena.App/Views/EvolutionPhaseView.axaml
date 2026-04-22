@@ -1,0 +1,89 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:Arena.App.ViewModels"
+             x:Class="Arena.App.Views.EvolutionPhaseView"
+             x:DataType="vm:EvolutionPhaseViewModel"
+             mc:Ignorable="d">
+  <ScrollViewer>
+    <StackPanel Margin="28"
+                Spacing="18">
+      <Border Padding="24"
+              Background="#F5F3FF"
+              BorderBrush="#C4B5FD"
+              BorderThickness="1"
+              CornerRadius="22">
+        <StackPanel Spacing="8">
+          <TextBlock FontSize="32"
+                     FontWeight="Bold"
+                     Foreground="#0F172A"
+                     Text="Evolution Phase" />
+          <TextBlock Foreground="#6D28D9"
+                     TextWrapping="Wrap"
+                     Text="{Binding StatusMessage}" />
+        </StackPanel>
+      </Border>
+
+      <ItemsControl ItemsSource="{Binding Teams}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate DataType="vm:EvolutionTeamViewModel">
+            <Border Margin="0,0,0,14"
+                    Padding="22"
+                    Background="#FFFFFF"
+                    BorderBrush="#DDD6FE"
+                    BorderThickness="1"
+                    CornerRadius="20">
+              <StackPanel Spacing="12">
+                <TextBlock FontSize="22"
+                           FontWeight="SemiBold"
+                           Foreground="#0F172A"
+                           Text="{Binding TeamName}" />
+                <ItemsControl ItemsSource="{Binding Players}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="vm:EvolutionPlayerChoiceViewModel">
+                      <Border Margin="0,0,0,10"
+                              Padding="16"
+                              Background="#F8FAFC"
+                              BorderBrush="#E2E8F0"
+                              BorderThickness="1"
+                              CornerRadius="16">
+                        <Grid ColumnDefinitions="1.1*,0.9*,0.8*"
+                              RowDefinitions="Auto,Auto"
+                              ColumnSpacing="12"
+                              RowSpacing="6">
+                          <StackPanel>
+                            <TextBlock FontWeight="SemiBold"
+                                       Foreground="#111827"
+                                       Text="{Binding PlayerName}" />
+                            <TextBlock Foreground="#475569"
+                                       Text="{Binding Role}" />
+                            <TextBlock Foreground="#475569"
+                                       Text="{Binding CurrentAbility, StringFormat='Current: {0}'}" />
+                          </StackPanel>
+                          <ComboBox Grid.Column="1"
+                                    ItemsSource="{Binding AvailableAbilities}"
+                                    SelectedItem="{Binding SelectedAbility}" />
+                          <ComboBox Grid.Column="2"
+                                    ItemsSource="{Binding AvailableBuffs}"
+                                    SelectedItem="{Binding SelectedBuff}" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <Button Command="{Binding ApplyEvolutionCommand}"
+              HorizontalAlignment="Right"
+              Padding="18,12"
+              Background="#6D28D9"
+              Foreground="#F8FAFC"
+              Content="Apply Evolution Choices" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

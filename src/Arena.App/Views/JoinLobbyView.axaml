@@ -1,0 +1,58 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:Arena.App.ViewModels"
+             x:Class="Arena.App.Views.JoinLobbyView"
+             x:DataType="vm:JoinLobbyViewModel"
+             mc:Ignorable="d">
+  <Grid Background="#F8FAFC">
+    <Border MaxWidth="620"
+            Margin="48"
+            Padding="34"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Background="#FFFFFF"
+            BorderBrush="#CBD5E1"
+            BorderThickness="1"
+            CornerRadius="26">
+      <StackPanel Spacing="16">
+        <TextBlock FontSize="34"
+                   FontWeight="Bold"
+                   Foreground="#0F172A"
+                   Text="Join Local Lobby" />
+        <TextBlock Foreground="#475569"
+                   TextWrapping="Wrap"
+                   Text="{Binding ActiveJoinCodeHint}" />
+        <TextBox Text="{Binding Username}"
+                 Watermark="Display name" />
+        <TextBox Text="{Binding JoinCode}"
+                 MaxLength="4"
+                 Watermark="4-digit code" />
+        <ComboBox ItemsSource="{Binding Roles}"
+                  SelectedItem="{Binding SelectedRole}" />
+        <StackPanel Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Spacing="12">
+          <Button Command="{Binding BackCommand}"
+                  Padding="16,10"
+                  Background="#E2E8F0"
+                  Foreground="#0F172A"
+                  Content="Back" />
+          <Button Command="{Binding JoinCommand}"
+                  Padding="16,10"
+                  Background="#0F172A"
+                  Foreground="#F8FAFC"
+                  Content="Join" />
+        </StackPanel>
+        <Border Padding="16"
+                Background="#EFF6FF"
+                CornerRadius="18">
+          <TextBlock Foreground="#1D4ED8"
+                     TextWrapping="Wrap"
+                     Text="{Binding StatusMessage}" />
+        </Border>
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

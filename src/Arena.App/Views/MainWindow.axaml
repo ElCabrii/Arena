@@ -1,0 +1,46 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="using:Arena.App.ViewModels"
+        x:Class="Arena.App.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="{Binding Title}"
+        Width="1240"
+        Height="760"
+        MinWidth="960"
+        MinHeight="620"
+        Background="#F3F4F6"
+        mc:Ignorable="d">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Border Padding="28,20"
+            Background="#0F172A">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock FontSize="28"
+                   FontWeight="SemiBold"
+                   Foreground="#F8FAFC"
+                   Text="{Binding Title}" />
+        <TextBlock Grid.Column="1"
+                   VerticalAlignment="Center"
+                   Foreground="#CBD5E1"
+                   Text="Phase 2 Mock Tournament" />
+      </Grid>
+    </Border>
+
+    <TransitioningContentControl Grid.Row="1"
+                                 Margin="0"
+                                 Content="{Binding CurrentPage}">
+      <TransitioningContentControl.PageTransition>
+        <CrossFade Duration="0:0:0.2" />
+      </TransitioningContentControl.PageTransition>
+    </TransitioningContentControl>
+
+    <Border Grid.Row="2"
+            Padding="18,10"
+            Background="#E2E8F0">
+      <TextBlock HorizontalAlignment="Center"
+                 Foreground="#475569"
+                 Text="Avalonia shell · Arena.Core tournament rules · in-memory lobby and betting orchestration" />
+    </Border>
+  </Grid>
+</Window>

@@ -1,0 +1,16 @@
+bin/
+obj/
+.vs/
+
+TestResults/
+coverage/
+*.coverage
+*.coveragexml
+
+*.user
+*.suo
+*.cache
+*.tmp
+
+.DS_Store
+Thumbs.db

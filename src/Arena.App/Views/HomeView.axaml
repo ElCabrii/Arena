@@ -1,0 +1,95 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:Arena.App.ViewModels"
+             x:Class="Arena.App.Views.HomeView"
+             x:DataType="vm:HomeViewModel"
+             mc:Ignorable="d">
+  <Grid Background="#F3F4F6">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="1.15*" />
+      <ColumnDefinition Width="0.85*" />
+    </Grid.ColumnDefinitions>
+
+    <Border Margin="42"
+            Padding="44"
+            Background="#FFF7ED"
+            BorderBrush="#FB923C"
+            BorderThickness="2"
+            CornerRadius="28">
+      <StackPanel VerticalAlignment="Center"
+                  Spacing="18">
+        <TextBlock FontSize="54"
+                   FontWeight="Bold"
+                   Foreground="#111827"
+                   Text="{Binding Heading}" />
+        <TextBlock MaxWidth="620"
+                   FontSize="18"
+                   Foreground="#334155"
+                   TextWrapping="Wrap"
+                   Text="{Binding Description}" />
+        <Border Margin="0,20,0,0"
+                Padding="20"
+                Background="#FFFFFF"
+                CornerRadius="20">
+          <StackPanel Spacing="8">
+            <TextBlock FontSize="16"
+                       FontWeight="SemiBold"
+                       Foreground="#0F172A"
+                       Text="Phase 2 Coverage" />
+            <TextBlock Foreground="#475569"
+                       Text="Host lobby, join validation, bracket overview, pooled betting, evolution lock, podium, and history all run in one local shell." />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </Border>
+
+    <Border Grid.Column="1"
+            Margin="0,42,42,42"
+            Padding="34"
+            VerticalAlignment="Stretch"
+            Background="#FFFFFF"
+            BorderBrush="#CBD5E1"
+            BorderThickness="1"
+            CornerRadius="28">
+      <StackPanel VerticalAlignment="Center"
+                  Spacing="16">
+        <TextBlock FontSize="18"
+                   FontWeight="SemiBold"
+                   Foreground="#0F172A"
+                   Text="Local Identity" />
+        <TextBox Text="{Binding Username}"
+                 Watermark="Enter a display name" />
+        <Button Command="{Binding NewGameCommand}"
+                Padding="14,10"
+                Background="#0F172A"
+                Foreground="#F8FAFC"
+                Content="Create Host Session" />
+        <Button Command="{Binding JoinGameCommand}"
+                Padding="14,10"
+                Background="#E2E8F0"
+                Foreground="#0F172A"
+                Content="Join Local Lobby" />
+        <Button Command="{Binding ViewHistoryCommand}"
+                Padding="14,10"
+                Background="#F8FAFC"
+                Foreground="#0F172A"
+                Content="Open Tournament History" />
+        <Button Command="{Binding ExitCommand}"
+                Padding="14,10"
+                Background="#FEE2E2"
+                Foreground="#7F1D1D"
+                Content="Exit" />
+        <Border Margin="0,10,0,0"
+                Padding="16"
+                Background="#EFF6FF"
+                CornerRadius="18">
+          <TextBlock Foreground="#1D4ED8"
+                     TextWrapping="Wrap"
+                     Text="{Binding StatusMessage}" />
+        </Border>
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>
