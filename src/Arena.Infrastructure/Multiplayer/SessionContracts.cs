@@ -1,3 +1,4 @@
+using Arena.Combat;
 using Arena.Core.Players;
 using Arena.Core.Tournaments;
 
@@ -22,7 +23,12 @@ public enum SessionPayloadType
     HeartbeatCommand = 1,
     DisconnectCommand = 2,
     SnapshotEvent = 3,
-    SessionClosedEvent = 4
+    SessionClosedEvent = 4,
+    AssignPlayerTeamCommand = 5,
+    PlaceBetCommand = 6,
+    BeginRoundCommand = 7,
+    SubmitEvolutionCommand = 8,
+    CombatInputCommand = 9
 }
 
 /// <summary>
@@ -95,6 +101,203 @@ public sealed record DisconnectCommandPayload : SessionPayload
     /// Gets the human-readable reason for the disconnect.
     /// </summary>
     public string Reason { get; }
+}
+
+/// <summary>
+/// Command payload requesting that one player claim a team slot.
+/// </summary>
+public sealed record AssignPlayerTeamCommandPayload : SessionPayload
+{
+    /// <summary>
+    /// Creates a new team-assignment command payload.
+    /// </summary>
+    public AssignPlayerTeamCommandPayload(Guid teamId)
+        : base(SessionPayloadType.AssignPlayerTeamCommand)
+    {
+        if (teamId == Guid.Empty)
+        {
+            throw new ArgumentException("Team id must be a non-empty GUID.", nameof(teamId));
+        }
+
+        TeamId = teamId;
+    }
+
+    /// <summary>
+    /// Gets the team the participant wants to join.
+    /// </summary>
+    public Guid TeamId { get; }
+}
+
+/// <summary>
+/// Command payload requesting that a spectator place one wager.
+/// </summary>
+public sealed record PlaceBetCommandPayload : SessionPayload
+{
+    /// <summary>
+    /// Creates a new bet-placement command payload.
+    /// </summary>
+    public PlaceBetCommandPayload(string matchId, Guid predictedWinnerTeamId, int amount)
+        : base(SessionPayloadType.PlaceBetCommand)
+    {
+        if (string.IsNullOrWhiteSpace(matchId))
+        {
+            throw new ArgumentException("Match id is required.", nameof(matchId));
+        }
+
+        if (predictedWinnerTeamId == Guid.Empty)
+        {
+            throw new ArgumentException("Predicted winner id must be a non-empty GUID.", nameof(predictedWinnerTeamId));
+        }
+
+        if (amount <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(amount), "Bet amount must be greater than zero.");
+        }
+
+        MatchId = matchId.Trim();
+        PredictedWinnerTeamId = predictedWinnerTeamId;
+        Amount = amount;
+    }
+
+    /// <summary>
+    /// Gets the bracket match being wagered on.
+    /// </summary>
+    public string MatchId { get; }
+
+    /// <summary>
+    /// Gets the team predicted to win the round.
+    /// </summary>
+    public Guid PredictedWinnerTeamId { get; }
+
+    /// <summary>
+    /// Gets the tournament points being risked.
+    /// </summary>
+    public int Amount { get; }
+}
+
+/// <summary>
+/// Command payload requesting that the host starts a combat round.
+/// </summary>
+public sealed record BeginRoundCommandPayload : SessionPayload
+{
+    /// <summary>
+    /// Creates a new begin-round command payload.
+    /// </summary>
+    public BeginRoundCommandPayload(string matchId)
+        : base(SessionPayloadType.BeginRoundCommand)
+    {
+        if (string.IsNullOrWhiteSpace(matchId))
+        {
+            throw new ArgumentException("Match id is required.", nameof(matchId));
+        }
+
+        MatchId = matchId.Trim();
+    }
+
+    /// <summary>
+    /// Gets the ready bracket match to start.
+    /// </summary>
+    public string MatchId { get; }
+}
+
+/// <summary>
+/// Carries one evolution decision inside a multiplayer command.
+/// </summary>
+public sealed record SessionEvolutionChoicePayload
+{
+    /// <summary>
+    /// Creates a new evolution choice payload.
+    /// </summary>
+    public SessionEvolutionChoicePayload(Guid playerId, string replacementAbilityId, StatBuffType buffType)
+    {
+        if (playerId == Guid.Empty)
+        {
+            throw new ArgumentException("Player id must be a non-empty GUID.", nameof(playerId));
+        }
+
+        if (string.IsNullOrWhiteSpace(replacementAbilityId))
+        {
+            throw new ArgumentException("Replacement ability is required.", nameof(replacementAbilityId));
+        }
+
+        PlayerId = playerId;
+        ReplacementAbilityId = replacementAbilityId.Trim();
+        BuffType = buffType;
+    }
+
+    /// <summary>
+    /// Gets the player receiving the evolution update.
+    /// </summary>
+    public Guid PlayerId { get; }
+
+    /// <summary>
+    /// Gets the replacement ability identifier.
+    /// </summary>
+    public string ReplacementAbilityId { get; }
+
+    /// <summary>
+    /// Gets the persistent stat buff to apply.
+    /// </summary>
+    public StatBuffType BuffType { get; }
+}
+
+/// <summary>
+/// Command payload carrying one team's evolution submission.
+/// </summary>
+public sealed record SubmitEvolutionCommandPayload : SessionPayload
+{
+    /// <summary>
+    /// Creates a new evolution-submission payload.
+    /// </summary>
+    public SubmitEvolutionCommandPayload(Guid teamId, IReadOnlyList<SessionEvolutionChoicePayload> choices)
+        : base(SessionPayloadType.SubmitEvolutionCommand)
+    {
+        if (teamId == Guid.Empty)
+        {
+            throw new ArgumentException("Team id must be a non-empty GUID.", nameof(teamId));
+        }
+
+        ArgumentNullException.ThrowIfNull(choices);
+
+        TeamId = teamId;
+        Choices = choices.Count == 0 ? throw new ArgumentException("At least one evolution choice is required.", nameof(choices)) : choices.ToArray();
+    }
+
+    /// <summary>
+    /// Gets the team completing the evolution phase.
+    /// </summary>
+    public Guid TeamId { get; }
+
+    /// <summary>
+    /// Gets the submitted player choices.
+    /// </summary>
+    public IReadOnlyList<SessionEvolutionChoicePayload> Choices { get; }
+}
+
+/// <summary>
+/// Command payload carrying one participant's latest fighter movement input.
+/// </summary>
+public sealed record CombatInputCommandPayload : SessionPayload
+{
+    /// <summary>
+    /// Creates a new combat-input payload.
+    /// </summary>
+    public CombatInputCommandPayload(float movementX, float movementY)
+        : base(SessionPayloadType.CombatInputCommand)
+    {
+        MovementX = movementX;
+        MovementY = movementY;
+    }
+
+    /// <summary>
+    /// Gets the requested horizontal movement component.
+    /// </summary>
+    public float MovementX { get; }
+
+    /// <summary>
+    /// Gets the requested vertical movement component.
+    /// </summary>
+    public float MovementY { get; }
 }
 
 /// <summary>
@@ -427,7 +630,10 @@ public sealed record HostSessionSnapshot(
     IReadOnlyList<SessionParticipantSnapshot> Participants,
     IReadOnlyList<SessionTeamSnapshot> Teams,
     SessionBracketSnapshot? Bracket,
-    IReadOnlyList<SessionSpectatorBalanceSnapshot> SpectatorBalances);
+    IReadOnlyList<SessionSpectatorBalanceSnapshot> SpectatorBalances,
+    IReadOnlyList<SessionOpenBetSnapshot> OpenBets,
+    IReadOnlyList<Guid> PendingEvolutionTeamIds,
+    CombatMatchSnapshot? ActiveCombatSnapshot);
 
 /// <summary>
 /// Snapshot of one participant within a host session.
@@ -438,6 +644,7 @@ public sealed record SessionParticipantSnapshot(
     SessionParticipantRole Role,
     SessionParticipantRole PreferredRole,
     Guid? AssignedTeamId,
+    RoleType? AssignedTeamRole,
     bool IsConnected,
     bool IsRoundPlaySuspended,
     DateTimeOffset LastHeartbeatAtUtc);
@@ -494,3 +701,14 @@ public sealed record SessionSpectatorBalanceSnapshot(
     Guid SpectatorId,
     string Username,
     int Balance);
+
+/// <summary>
+/// Snapshot of one currently open bet.
+/// </summary>
+public sealed record SessionOpenBetSnapshot(
+    Guid BetId,
+    Guid SpectatorId,
+    string SpectatorUsername,
+    string MatchId,
+    Guid PredictedWinnerTeamId,
+    int Amount);

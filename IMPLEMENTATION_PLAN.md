@@ -1,5 +1,13 @@
 # ARENA Implementation Plan
 
+## Current Status Snapshot
+
+- Phase 1 is complete. `Arena.Core` and `Arena.Tests` cover bracket progression, role constraints, evolution replacement, and bet settlement.
+- Phase 2 is complete for the single-machine flow. `Arena.App` now provides the Avalonia MVVM shell with Home, Host Lobby, Join Lobby, Bracket Overview, Spectator Panel, Evolution Phase, Final Podium, and Game History screens backed by in-memory services.
+- Phase 3 is complete for the first combat vertical slice. `Arena.Combat` now provides the combat contracts, simulator, and fallback MonoGame DesktopGL round flow integrated through `CombatSessionService`.
+- Phase 4 is complete. `Arena.Infrastructure` now owns the host-authoritative multiplayer session, replicated snapshots, team assignment, spectator betting, remote combat input, authoritative combat snapshot broadcasting, reconnect handling, host shutdown, and party queue foundations, all backed by multiplayer integration tests.
+- Phases 5 and 6 are still ahead. Persistence, real history storage, broader content, and production hardening remain to be implemented.
+
 ## 1. Fixed Product Constraints
 
 These constraints come directly from the existing project documentation and should not drift during implementation:
@@ -22,7 +30,7 @@ The GDD fixes the product shape, but several implementation details still need e
 1. Networking stack for authoritative host multiplayer.
    Locked decision: use LiteNetLib for the first host-authoritative multiplayer milestone.
 2. Avalonia and MonoGame embedding approach.
-   Confirm whether embedded hosting is stable enough on the target platforms or whether the fallback borderless MonoGame window should be the first milestone.
+   Locked decision for the first combat milestone: use the fallback MonoGame DesktopGL window. Revisit embedded hosting after the multiplayer baseline is stable.
 3. Combat ruleset depth for the first playable slice.
    Define movement, win conditions, health model, cooldown model, and starting ability set.
 4. Betting economy rules.
@@ -61,6 +69,8 @@ This structure keeps the most volatile code at the edges and lets the core tourn
 
 Goal: establish the solution skeleton and lock the core rules as executable code.
 
+Status: Complete.
+
 Tasks:
 
 1. Create the .NET solution and project layout.
@@ -87,6 +97,8 @@ The tournament can advance from lobby setup to final placements entirely through
 ### Phase 2: Avalonia Application Shell
 
 Goal: make the non-combat flow real before combat integration.
+
+Status: Complete for the local in-memory tournament flow.
 
 Tasks:
 
@@ -175,6 +187,8 @@ Detailed plan:
 
 Goal: integrate MonoGame with one working 2v2 combat round.
 
+Status: Complete for the first fallback-window combat slice.
+
 Tasks:
 
 1. Set up MonoGame hosting with a minimal arena scene.
@@ -189,6 +203,17 @@ One bracket match can be resolved by actual combat instead of simulation.
 ### Phase 4: Multiplayer And Host Authority
 
 Goal: make the documented host-authoritative room model functional.
+
+Status: Complete.
+
+Implemented so far:
+
+1. Added `IMultiplayerSessionTransport` plus in-memory and LiteNetLib transport implementations in `Arena.Infrastructure`.
+2. Added `MultiplayerHostSessionCoordinator` and `MultiplayerClientSessionService` for room creation, join flow, replicated session snapshots, team assignment, betting, evolution submission, and combat input.
+3. Extended `Arena.Combat` so the host can run authoritative combat with player-controlled fighters on either team while continuing to support the existing local fallback window.
+4. Added host-owned combat pumping and snapshot publication so connected clients receive near-real-time combat state while the host remains the single authority for round outcomes.
+5. Added `PartyQueueService` as the first pre-match queue/party service.
+6. Expanded `MultiplayerSessionIntegrationTests` and `PartyQueueServiceTests` to cover reconnects, invalid-code handling, host shutdown, betting, combat synchronization, and evolution-gated bracket progression.
 
 Tasks:
 
@@ -279,6 +304,8 @@ Detailed plan:
 
 Goal: persist user and tournament outcomes cleanly.
 
+Status: Not started.
+
 Tasks:
 
 1. Add PostgreSQL schema and migrations.
@@ -293,6 +320,8 @@ Completed tournaments can be reviewed from stored history instead of temporary s
 
 Goal: move from a technical prototype to a playable tournament game.
 
+Status: Not started.
+
 Tasks:
 
 1. Add more abilities and stat buffs per role.
@@ -306,26 +335,27 @@ A stable end-to-end tournament experience aligned with the GDD.
 
 ## 5. Immediate Backlog
 
-These are the first tasks worth doing in the repository:
+These are the next tasks worth doing in the repository:
 
-1. Create the .NET solution and the five initial projects.
-2. Implement the first `Arena.Core` models and services.
-3. Write tests for bracket generation and advancement.
-4. Add a basic Avalonia shell with Home, Lobby, and Bracket screens.
-5. Decide the networking library before starting multiplayer implementation.
-6. Decide whether embedded MonoGame or the fallback window is the first combat milestone.
+1. Start Phase 5 persistence work: PostgreSQL schema, migrations, and persisted tournament history.
+2. Replace the in-memory history screen data with real stored tournament summaries and match payloads.
+3. Persist spectator betting outcomes and final podium results alongside tournament history.
+4. Reassess embedded MonoGame hosting now that the fallback-window multiplayer baseline is stable.
+5. Expand Phase 6 combat content, balance, and spectator UX after persistence is in place.
 
-## 6. Definition Of The First Playable Milestone
+## 6. Status Of The First Playable Milestone
 
-The first milestone should be considered successful when all of the following are true:
+The first local playable milestone is effectively complete. The current codebase satisfies the original milestone in single-machine mode:
 
 1. A host can create a local tournament session.
 2. Eight teams can be seeded into a double-elimination bracket.
-3. Matches can be advanced through a controlled flow, even if combat is still simulated.
+3. Matches can be advanced through the current flow, including the fallback combat slice.
 4. Every completed round triggers the evolution phase.
 5. Final placements and a bettor leaderboard can be produced.
-6. Core tournament rules are covered by automated tests.
+6. Core tournament rules and the current app/combat slices are covered by automated tests.
+
+The remaining gap between the first playable build and the next milestone is Phase 4 multiplayer completion, not local tournament flow.
 
 ## 7. Recommended Next Step
 
-Start with `Arena.Core` and `Arena.Tests` before UI or engine work. The bracket, evolution, and betting logic are the highest-value stable rules in the product, and validating them early reduces rework across Avalonia, MonoGame, networking, and persistence.
+Move into Phase 5. The multiplayer session model and host-authoritative contracts are now stable enough to persist, so the next work should focus on PostgreSQL-backed tournament history, betting results, and the game history screen.

@@ -134,7 +134,7 @@ public sealed class CombatMatchSimulator
             return "Final seconds. Control spacing and survive the round.";
         }
 
-        return "Combat live. Team A fighters are player-controlled; Team B runs on AI.";
+        return "Combat live. Host-authoritative round in progress.";
     }
 
     private void UpdateMovement(float deltaSeconds, CombatInputFrame input)
@@ -312,9 +312,13 @@ public sealed class CombatMatchSimulator
 
     private Vector2 GetPlayerMovement(CombatFighterState fighter, CombatInputFrame input)
     {
-        var requestedMovement = fighter.Definition.Role == RoleType.Melee
-            ? input.TeamAMeleeMovement
-            : input.TeamARangedMovement;
+        var requestedMovement = fighter.TeamId == request.TeamA.TeamId
+            ? fighter.Definition.Role == RoleType.Melee
+                ? input.TeamAMeleeMovement
+                : input.TeamARangedMovement
+            : fighter.Definition.Role == RoleType.Melee
+                ? input.TeamBMeleeMovement
+                : input.TeamBRangedMovement;
 
         return NormalizeOrZero(requestedMovement);
     }
@@ -369,13 +373,14 @@ public sealed class CombatMatchSimulator
     {
         var teamAFighters = request.TeamA.Fighters.OrderBy(fighter => fighter.Role).ToArray();
         var teamBFighters = request.TeamB.Fighters.OrderBy(fighter => fighter.Role).ToArray();
+        var controls = request.ControlAssignments;
 
         return
         [
-            CreateFighterState(request.TeamA, teamAFighters[0], new Vector2(180f, 220f), true),
-            CreateFighterState(request.TeamA, teamAFighters[1], new Vector2(180f, 400f), true),
-            CreateFighterState(request.TeamB, teamBFighters[0], new Vector2(980f, 220f), false),
-            CreateFighterState(request.TeamB, teamBFighters[1], new Vector2(980f, 400f), false)
+            CreateFighterState(request.TeamA, teamAFighters[0], new Vector2(180f, 220f), controls.TeamAMeleeIsPlayerControlled),
+            CreateFighterState(request.TeamA, teamAFighters[1], new Vector2(180f, 400f), controls.TeamARangedIsPlayerControlled),
+            CreateFighterState(request.TeamB, teamBFighters[0], new Vector2(980f, 220f), controls.TeamBMeleeIsPlayerControlled),
+            CreateFighterState(request.TeamB, teamBFighters[1], new Vector2(980f, 400f), controls.TeamBRangedIsPlayerControlled)
         ];
     }
 
