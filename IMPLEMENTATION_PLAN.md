@@ -20,7 +20,7 @@ These constraints come directly from the existing project documentation and shou
 The GDD fixes the product shape, but several implementation details still need explicit decisions before deep feature work:
 
 1. Networking stack for authoritative host multiplayer.
-   Options to evaluate: LiteNetLib, ENet bindings, or a custom TCP/UDP layer.
+   Locked decision: use LiteNetLib for the first host-authoritative multiplayer milestone.
 2. Avalonia and MonoGame embedding approach.
    Confirm whether embedded hosting is stable enough on the target platforms or whether the fallback borderless MonoGame window should be the first milestone.
 3. Combat ruleset depth for the first playable slice.
@@ -30,6 +30,13 @@ The GDD fixes the product shape, but several implementation details still need e
    Locked decisions: use pooled payouts, allow all-in bets, and rank the bettor podium by ending tournament balance only.
 5. Persistence boundaries.
    Decide what remains in-memory during development and what reaches PostgreSQL in the first backend milestone.
+6. Pre-match party flow details.
+   Locked decisions:
+   - players are solo by default and can open a party or join one through a party code input
+   - party codes are numeric only and fixed at 6 digits
+   - solo queue pairing is FIFO only (no skill/MMR constraints)
+   - role selection is not user-chosen; queued duos are assigned exactly one Melee and one Ranged randomly
+   - if a party leader leaves, the party disbands immediately and a new party code is required for any new duo queue
 
 ## 3. Recommended Solution Structure
 
@@ -198,13 +205,13 @@ Detailed plan:
 
 1. Lock the networking scope before coding the transport.
    - The first multiplayer milestone should target host-created peer sessions on LAN or direct-connect rather than internet relay, NAT traversal, or public matchmaking.
-   - The 4-digit code should remain the room identity, but the implementation still needs a discovery strategy that maps the code to a host endpoint.
-   - Finalize the networking library before development starts, but hide it behind `Arena.Infrastructure` interfaces so the app does not depend directly on the transport API.
+   - The 4-digit code remains the room identity, and clients use a manually entered host endpoint (host/IP + port) with code validation on join.
+   - Use LiteNetLib for this phase, but keep transport concerns behind `Arena.Infrastructure` interfaces so the app does not depend directly on the transport API.
 
 2. Split authoritative host state from replicated client state.
    - The host process should own the authoritative `LobbySessionService`, `TournamentFlowService`, `BettingSessionService`, and combat execution path.
    - Clients should keep replicated read models for lobby, bracket, betting, and combat state instead of mutating shared domain services directly.
-   - All state-changing actions must become explicit commands sent to the host: join lobby, claim team slot, start tournament, place bet, submit evolution, and send combat input.
+   - All state-changing actions must become explicit commands sent to the host: join lobby, claim team slot, start tournament, place bet, submit evolution, send combat input, create party, join party code, and queue party/solo.
 
 3. Define the network protocol and message model up front.
    - Add a message envelope with session id, lobby code, participant id, sequence number, timestamp, and payload type.
@@ -242,9 +249,10 @@ Detailed plan:
 
 8. Define disconnection and failure policies before wiring the UI.
    - Invalid join codes should be rejected before a participant enters the replicated session.
-   - A disconnect during lobby setup should vacate the participant slot cleanly.
-   - A disconnect during tournament flow but outside combat should allow a short reconnect window before applying any forfeit rule.
-   - A disconnect during active combat must use one consistent rule, such as a short pause-and-reconnect window followed by forfeit if the player does not return.
+   - Spectator disconnects during lobby setup may vacate the participant slot, but player slots should stay reserved and not be released automatically.
+   - A disconnected player can reconnect at any time while the tournament is still running.
+   - On reconnect, if the player's team is still alive and currently in an active round, reconnect as spectator for the remainder of that round and restore player control on that team's next round.
+   - On reconnect, if the player's team is eliminated, reconnect as spectator only.
    - Host shutdown should close the session for all clients and return them to a safe screen with a clear reason.
 
 9. Keep the first multiplayer milestone intentionally narrow.

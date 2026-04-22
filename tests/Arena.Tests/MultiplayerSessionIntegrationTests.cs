@@ -1,0 +1,287 @@
+using Arena.Core.Players;
+using Arena.Core.Tournaments;
+using Arena.Infrastructure.Multiplayer;
+
+namespace Arena.Tests;
+
+public sealed class MultiplayerSessionIntegrationTests
+{
+    [Fact]
+    public void Join_WhenJoinCodeDoesNotExist_ReturnsRejectedResponse()
+    {
+        var client = new MultiplayerClientSessionService(new InMemoryMultiplayerSessionTransport());
+
+        var response = client.Join("Rin", "9876", SessionParticipantRole.Spectator);
+
+        Assert.False(response.Accepted);
+        Assert.Equal("The entered join code is invalid.", response.RejectionReason);
+    }
+
+    [Fact]
+    public void StartTournament_WhenIssuedBySpectator_ReturnsPermissionFailure()
+    {
+        var (transport, host) = CreateHostEnvironment();
+        var spectatorClient = new MultiplayerClientSessionService(transport);
+
+        var joinResponse = spectatorClient.Join("Ari", host.JoinCode, SessionParticipantRole.Spectator);
+        Assert.True(joinResponse.Accepted);
+
+        var result = spectatorClient.StartTournament();
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("Only the host can start the tournament.", result.Message);
+    }
+
+    [Fact]
+    public void StartTournament_WhenIssuedByHost_UpdatesConnectedClientSnapshot()
+    {
+        var (transport, host) = CreateHostEnvironment();
+        var spectatorClient = new MultiplayerClientSessionService(transport);
+
+        var joinResponse = spectatorClient.Join("Cyra", host.JoinCode, SessionParticipantRole.Spectator);
+        Assert.True(joinResponse.Accepted);
+
+        var result = StartTournamentAsHost(transport, host);
+
+        Assert.True(result.Succeeded);
+        Assert.NotNull(spectatorClient.CurrentSnapshot);
+        Assert.Equal(SessionStage.TournamentInProgress, spectatorClient.CurrentSnapshot!.Stage);
+        Assert.NotNull(spectatorClient.CurrentSnapshot.Bracket);
+        Assert.NotEmpty(spectatorClient.CurrentSnapshot.Bracket!.ReadyMatchIds);
+    }
+
+    [Fact]
+    public void Disconnect_InLobby_RemovesSpectatorFromHostSnapshot()
+    {
+        var (transport, host) = CreateHostEnvironment();
+        var spectatorClient = new MultiplayerClientSessionService(transport);
+
+        var joinResponse = spectatorClient.Join("Mira", host.JoinCode, SessionParticipantRole.Spectator);
+        Assert.True(joinResponse.Accepted);
+
+        var result = transport.Disconnect(host.JoinCode, joinResponse.ParticipantId!.Value, "Left lobby.");
+        var snapshot = host.GetSnapshot(host.HostParticipantId);
+
+        Assert.True(result.Succeeded);
+        Assert.DoesNotContain(snapshot.Participants, participant => participant.ParticipantId == joinResponse.ParticipantId!.Value);
+    }
+
+    [Fact]
+    public void Disconnect_InLobby_PreservesPlayerSpotForReconnect()
+    {
+        var (transport, host) = CreateHostEnvironment();
+        var playerClient = new MultiplayerClientSessionService(transport);
+
+        var joinResponse = playerClient.Join("Kane", host.JoinCode, SessionParticipantRole.Player);
+        Assert.True(joinResponse.Accepted);
+
+        var result = transport.Disconnect(host.JoinCode, joinResponse.ParticipantId!.Value, "Connection dropped.");
+        var snapshot = host.GetSnapshot(host.HostParticipantId);
+        var participant = Assert.Single(snapshot.Participants.Where(entry => entry.ParticipantId == joinResponse.ParticipantId));
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(SessionParticipantRole.Player, participant.Role);
+        Assert.False(participant.IsConnected);
+    }
+
+    [Fact]
+    public void Reconnect_WhenPlayerTeamIsInActiveRound_RejoinsAsSpectatorUntilRoundEnds()
+    {
+        var (transport, host) = CreateHostEnvironment();
+        var playerClient = new MultiplayerClientSessionService(transport);
+
+        var joinResponse = playerClient.Join("Nami", host.JoinCode, SessionParticipantRole.Player);
+        Assert.True(joinResponse.Accepted);
+
+        Assert.True(StartTournamentAsHost(transport, host).Succeeded);
+
+        var tournamentSnapshot = host.GetSnapshot(host.HostParticipantId);
+        var openingMatch = Assert.Single(tournamentSnapshot.Bracket!.Matches.Where(match => match.MatchId == "W1"));
+        var playerTeamId = openingMatch.TeamAId!.Value;
+
+        Assert.True(host.AssignPlayerToTeam(joinResponse.ParticipantId!.Value, playerTeamId).Succeeded);
+        Assert.True(host.BeginRound("W1").Succeeded);
+        Assert.True(transport.Disconnect(host.JoinCode, joinResponse.ParticipantId!.Value, "Network drop.").Succeeded);
+
+        var reconnectingClient = new MultiplayerClientSessionService(transport);
+        var reconnectResponse = reconnectingClient.Join(
+            "Nami",
+            host.JoinCode,
+            SessionParticipantRole.Player,
+            joinResponse.ParticipantId);
+
+        Assert.True(reconnectResponse.Accepted);
+        Assert.True(reconnectResponse.Reconnected);
+
+        var reconnectSnapshot = reconnectingClient.CurrentSnapshot!;
+        var reconnectParticipant = Assert.Single(
+            reconnectSnapshot.Participants.Where(participant => participant.ParticipantId == joinResponse.ParticipantId));
+
+        Assert.Equal(SessionParticipantRole.Spectator, reconnectParticipant.Role);
+        Assert.True(reconnectParticipant.IsRoundPlaySuspended);
+
+        Assert.True(host.CompleteRound(playerTeamId).Succeeded);
+
+        var postRoundSnapshot = reconnectingClient.RequestResync();
+        var postRoundParticipant = Assert.Single(
+            postRoundSnapshot.Participants.Where(participant => participant.ParticipantId == joinResponse.ParticipantId));
+
+        Assert.Equal(SessionParticipantRole.Player, postRoundParticipant.Role);
+        Assert.False(postRoundParticipant.IsRoundPlaySuspended);
+    }
+
+    [Fact]
+    public void Reconnect_WhenPlayerTeamIsEliminated_RejoinsAsSpectator()
+    {
+        var (transport, host) = CreateHostEnvironment();
+        var playerClient = new MultiplayerClientSessionService(transport);
+
+        var joinResponse = playerClient.Join("Vera", host.JoinCode, SessionParticipantRole.Player);
+        Assert.True(joinResponse.Accepted);
+
+        Assert.True(StartTournamentAsHost(transport, host).Succeeded);
+
+        var openingSnapshot = host.GetSnapshot(host.HostParticipantId);
+        var w1 = Assert.Single(openingSnapshot.Bracket!.Matches.Where(match => match.MatchId == "W1"));
+        var w2 = Assert.Single(openingSnapshot.Bracket.Matches.Where(match => match.MatchId == "W2"));
+
+        var playerTeamId = w1.TeamBId!.Value;
+        Assert.True(host.AssignPlayerToTeam(joinResponse.ParticipantId!.Value, playerTeamId).Succeeded);
+
+        Assert.True(host.BeginRound("W1").Succeeded);
+        Assert.True(host.CompleteRound(w1.TeamAId!.Value).Succeeded);
+        Assert.True(transport.Disconnect(host.JoinCode, joinResponse.ParticipantId!.Value, "Dropped after round.").Succeeded);
+
+        Assert.True(host.BeginRound("W2").Succeeded);
+        Assert.True(host.CompleteRound(w2.TeamAId!.Value).Succeeded);
+
+        var l1Snapshot = host.GetSnapshot(host.HostParticipantId);
+        var l1 = Assert.Single(l1Snapshot.Bracket!.Matches.Where(match => match.MatchId == "L1"));
+        var l1Winner = l1.TeamAId == playerTeamId ? l1.TeamBId!.Value : l1.TeamAId!.Value;
+
+        Assert.True(host.BeginRound("L1").Succeeded);
+        Assert.True(host.CompleteRound(l1Winner).Succeeded);
+
+        var reconnectingClient = new MultiplayerClientSessionService(transport);
+        var reconnectResponse = reconnectingClient.Join(
+            "Vera",
+            host.JoinCode,
+            SessionParticipantRole.Player,
+            joinResponse.ParticipantId);
+
+        Assert.True(reconnectResponse.Accepted);
+
+        var reconnectSnapshot = reconnectingClient.CurrentSnapshot!;
+        var reconnectParticipant = Assert.Single(
+            reconnectSnapshot.Participants.Where(participant => participant.ParticipantId == joinResponse.ParticipantId));
+
+        Assert.Equal(SessionParticipantRole.Spectator, reconnectParticipant.Role);
+        Assert.False(reconnectParticipant.IsRoundPlaySuspended);
+    }
+
+    [Fact]
+    public void DisconnectInactiveParticipants_WhenHeartbeatExpires_RemovesLobbySpectator()
+    {
+        var timeProvider = new MutableTimeProvider(DateTimeOffset.Parse("2026-04-22T12:00:00Z"));
+        var (transport, host) = CreateHostEnvironment(timeProvider);
+        var spectatorClient = new MultiplayerClientSessionService(transport);
+
+        var joinResponse = spectatorClient.Join("Sora", host.JoinCode, SessionParticipantRole.Spectator);
+        Assert.True(joinResponse.Accepted);
+
+        timeProvider.Advance(TimeSpan.FromSeconds(31));
+        var disconnected = host.DisconnectInactiveParticipants(TimeSpan.FromSeconds(30));
+        var snapshot = host.GetSnapshot(host.HostParticipantId);
+
+        Assert.Contains(joinResponse.ParticipantId!.Value, disconnected);
+        Assert.DoesNotContain(snapshot.Participants, participant => participant.ParticipantId == joinResponse.ParticipantId!.Value);
+    }
+
+    [Fact]
+    public void ShutdownHost_WhenClientIsConnected_RaisesClosedEventOnClient()
+    {
+        var (transport, host) = CreateHostEnvironment();
+        var spectatorClient = new MultiplayerClientSessionService(transport);
+
+        var joinResponse = spectatorClient.Join("Iris", host.JoinCode, SessionParticipantRole.Spectator);
+        Assert.True(joinResponse.Accepted);
+
+        var closeReason = string.Empty;
+        spectatorClient.SessionClosed += (_, reason) => closeReason = reason;
+
+        var result = transport.ShutdownHost(host.JoinCode, "Host shutdown.");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("Host shutdown.", closeReason);
+        Assert.False(spectatorClient.IsConnected);
+    }
+
+    private static SessionCommandResult StartTournamentAsHost(
+        InMemoryMultiplayerSessionTransport transport,
+        MultiplayerHostSessionCoordinator host)
+    {
+        return transport.SendEnvelope(
+            new SessionEnvelope(
+                host.SessionId,
+                host.JoinCode,
+                host.HostParticipantId,
+                1,
+                DateTimeOffset.UtcNow,
+                new StartTournamentCommandPayload()));
+    }
+
+    private static (InMemoryMultiplayerSessionTransport Transport, MultiplayerHostSessionCoordinator Host) CreateHostEnvironment(
+        TimeProvider? timeProvider = null)
+    {
+        var transport = new InMemoryMultiplayerSessionTransport();
+        var host = new MultiplayerHostSessionCoordinator(
+            new UserProfile(Guid.NewGuid(), "HostUser"),
+            "1234",
+            CreateSeededTeams(),
+            new TournamentBracketService(),
+            timeProvider);
+
+        transport.RegisterHost(host);
+        return (transport, host);
+    }
+
+    private static IReadOnlyList<Team> CreateSeededTeams()
+    {
+        return Enumerable.Range(1, 8)
+            .Select(
+                seed => new Team(
+                    Guid.NewGuid(),
+                    $"Team {seed}",
+                    new[]
+                    {
+                        new PlayerSlot(new UserProfile(Guid.NewGuid(), $"Team{seed}Melee"), RoleType.Melee, $"melee-{seed}"),
+                        new PlayerSlot(new UserProfile(Guid.NewGuid(), $"Team{seed}Ranged"), RoleType.Ranged, $"ranged-{seed}")
+                    }))
+            .ToArray();
+    }
+
+    private sealed class MutableTimeProvider : TimeProvider
+    {
+        private DateTimeOffset utcNow;
+
+        public MutableTimeProvider(DateTimeOffset initialUtcNow)
+        {
+            utcNow = initialUtcNow;
+        }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            return utcNow;
+        }
+
+        public void Advance(TimeSpan duration)
+        {
+            if (duration < TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(duration), "Duration must be non-negative.");
+            }
+
+            utcNow = utcNow.Add(duration);
+        }
+    }
+}

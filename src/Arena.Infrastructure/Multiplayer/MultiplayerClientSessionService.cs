@@ -1,0 +1,221 @@
+namespace Arena.Infrastructure.Multiplayer;
+
+/// <summary>
+/// Manages one client participant connection to a host-authoritative session.
+/// </summary>
+public sealed class MultiplayerClientSessionService : IDisposable
+{
+    private readonly IMultiplayerSessionTransport transport;
+    private IDisposable? subscription;
+
+    private bool isConnected;
+    private long outboundSequence;
+
+    /// <summary>
+    /// Creates a new multiplayer client session service.
+    /// </summary>
+    public MultiplayerClientSessionService(IMultiplayerSessionTransport transport)
+    {
+        this.transport = transport ?? throw new ArgumentNullException(nameof(transport));
+    }
+
+    /// <summary>
+    /// Raised when the client receives a newer host snapshot.
+    /// </summary>
+    public event EventHandler<HostSessionSnapshot>? SnapshotUpdated;
+
+    /// <summary>
+    /// Raised when the host closes the current session.
+    /// </summary>
+    public event EventHandler<string>? SessionClosed;
+
+    /// <summary>
+    /// Gets the latest host snapshot known to this client.
+    /// </summary>
+    public HostSessionSnapshot? CurrentSnapshot { get; private set; }
+
+    /// <summary>
+    /// Gets the active join code once connected.
+    /// </summary>
+    public string JoinCode { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Gets the last status or error message produced by this client service.
+    /// </summary>
+    public string LastStatusMessage { get; private set; } = "Not connected.";
+
+    /// <summary>
+    /// Gets the active participant id once connected.
+    /// </summary>
+    public Guid ParticipantId { get; private set; }
+
+    /// <summary>
+    /// Gets the role used by this client in the session.
+    /// </summary>
+    public SessionParticipantRole Role { get; private set; }
+
+    /// <summary>
+    /// Gets the active session id once connected.
+    /// </summary>
+    public Guid SessionId { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether this client is connected.
+    /// </summary>
+    public bool IsConnected => isConnected;
+
+    /// <summary>
+    /// Disposes the current transport subscription.
+    /// </summary>
+    public void Dispose()
+    {
+        subscription?.Dispose();
+        subscription = null;
+    }
+
+    /// <summary>
+    /// Disconnects the current client from the active host session.
+    /// </summary>
+    public SessionCommandResult Disconnect(string reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            throw new ArgumentException("Disconnect reason is required.", nameof(reason));
+        }
+
+        if (!isConnected)
+        {
+            LastStatusMessage = "Disconnect ignored because the client is not connected.";
+            return SessionCommandResult.Failed(LastStatusMessage);
+        }
+
+        var result = SendCommand(new DisconnectCommandPayload(reason.Trim()));
+        if (result.Succeeded)
+        {
+            isConnected = false;
+            LastStatusMessage = "Client disconnected from host session.";
+            Dispose();
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Joins a host session using join code and participant role.
+    /// </summary>
+    public SessionJoinResponse Join(
+        string username,
+        string joinCode,
+        SessionParticipantRole role,
+        Guid? reconnectParticipantId = null)
+    {
+        if (isConnected)
+        {
+            throw new InvalidOperationException("Disconnect the current session before joining a new one.");
+        }
+
+        var request = new SessionJoinRequest(joinCode, username, role, reconnectParticipantId);
+        var response = transport.Join(request);
+
+        if (!response.Accepted)
+        {
+            LastStatusMessage = response.RejectionReason ?? "Join failed.";
+            return response;
+        }
+
+        SessionId = response.Snapshot!.SessionId;
+        JoinCode = response.Snapshot.JoinCode;
+        ParticipantId = response.ParticipantId!.Value;
+        Role = role;
+        CurrentSnapshot = response.Snapshot;
+        isConnected = true;
+        outboundSequence = 0;
+        LastStatusMessage = response.Reconnected
+            ? "Reconnected to host session."
+            : "Joined host session.";
+
+        subscription = transport.Subscribe(ParticipantId, HandleInboundEnvelope);
+        return response;
+    }
+
+    /// <summary>
+    /// Requests a fresh snapshot from the host.
+    /// </summary>
+    public HostSessionSnapshot RequestResync()
+    {
+        EnsureConnected();
+        CurrentSnapshot = transport.GetSnapshot(JoinCode, ParticipantId);
+        SnapshotUpdated?.Invoke(this, CurrentSnapshot);
+        LastStatusMessage = "Snapshot resync completed.";
+        return CurrentSnapshot;
+    }
+
+    /// <summary>
+    /// Sends a heartbeat command to the host.
+    /// </summary>
+    public SessionCommandResult SendHeartbeat()
+    {
+        EnsureConnected();
+        return SendCommand(new HeartbeatCommandPayload());
+    }
+
+    /// <summary>
+    /// Sends a start-tournament command to the host.
+    /// </summary>
+    public SessionCommandResult StartTournament()
+    {
+        EnsureConnected();
+        return SendCommand(new StartTournamentCommandPayload());
+    }
+
+    private void EnsureConnected()
+    {
+        if (!isConnected)
+        {
+            throw new InvalidOperationException("The client is not connected to a host session.");
+        }
+    }
+
+    private void HandleInboundEnvelope(SessionEnvelope envelope)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+
+        if (envelope.SessionId != SessionId)
+        {
+            return;
+        }
+
+        switch (envelope.Payload)
+        {
+            case SnapshotEventPayload snapshotPayload:
+                CurrentSnapshot = snapshotPayload.Snapshot;
+                SnapshotUpdated?.Invoke(this, snapshotPayload.Snapshot);
+                LastStatusMessage = "Received snapshot update from host.";
+                break;
+
+            case SessionClosedEventPayload closedPayload:
+                isConnected = false;
+                LastStatusMessage = closedPayload.Reason;
+                SessionClosed?.Invoke(this, closedPayload.Reason);
+                Dispose();
+                break;
+        }
+    }
+
+    private SessionCommandResult SendCommand(SessionPayload payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+
+        var envelope = new SessionEnvelope(
+            SessionId,
+            JoinCode,
+            ParticipantId,
+            Interlocked.Increment(ref outboundSequence),
+            DateTimeOffset.UtcNow,
+            payload);
+
+        var result = transport.SendEnvelope(envelope);
+        LastStatusMessage = result.Message;
+        return result;
+    }
+}
