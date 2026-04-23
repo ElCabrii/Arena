@@ -27,7 +27,7 @@ public sealed class LobbySessionService
 
     public MultiplayerSessionMode SessionMode { get; private set; } = MultiplayerSessionMode.LocalMock;
 
-    public Lobby CreateHostSession(string username)
+    public Lobby CreateHostSession(string username, MultiplayerSessionMode mode = MultiplayerSessionMode.LiteNetLibHost)
     {
         ValidateUsername(username);
 
@@ -58,7 +58,19 @@ public sealed class LobbySessionService
             evolutionPhaseService: new EvolutionPhaseService(),
             betSettlementService: new BetSettlementService());
 
-        hostTransport = new InMemoryMultiplayerSessionTransport();
+        if (mode == MultiplayerSessionMode.LiteNetLibHost)
+        {
+            hostTransport = new LiteNetLibMultiplayerSessionTransport(new LiteNetLibTransportOptions
+            {
+                Mode = LiteNetLibTransportMode.Host,
+                ListenPort = 18001
+            });
+        }
+        else
+        {
+            hostTransport = new InMemoryMultiplayerSessionTransport();
+        }
+
         hostTransport.RegisterHost(hostSessionCoordinator);
 
         hostSessionCoordinator.SnapshotUpdated += (_, snapshot) =>
@@ -68,7 +80,7 @@ public sealed class LobbySessionService
         };
 
         CurrentRemoteSnapshot = hostSessionCoordinator.GetSnapshot(hostSessionCoordinator.HostParticipantId);
-        SessionMode = MultiplayerSessionMode.InMemoryHostAuthoritative;
+        SessionMode = mode;
 
         return lobby;
     }
