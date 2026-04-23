@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Arena.Infrastructure.Multiplayer;
 
 /// <summary>
@@ -131,16 +133,30 @@ public sealed class MultiplayerClientSessionService : IDisposable
         SessionId = response.Snapshot!.SessionId;
         JoinCode = response.Snapshot.JoinCode;
         ParticipantId = response.ParticipantId!.Value;
-        Role = role;
-        CurrentSnapshot = response.Snapshot;
+        UpdateCurrentSnapshot(response.Snapshot, role, response.Reconnected ? "Reconnected to host session." : "Joined host session.");
         isConnected = true;
         outboundSequence = 0;
-        LastStatusMessage = response.Reconnected
-            ? "Reconnected to host session."
-            : "Joined host session.";
 
         subscription = transport.Subscribe(ParticipantId, HandleInboundEnvelope);
         return response;
+    }
+
+    /// <summary>
+    /// Claims a team slot for the connected player participant.
+    /// </summary>
+    public SessionCommandResult AssignToTeam(Guid teamId)
+    {
+        EnsureConnected();
+        return SendCommand(new AssignPlayerTeamCommandPayload(teamId));
+    }
+
+    /// <summary>
+    /// Starts one ready combat round. Host only.
+    /// </summary>
+    public SessionCommandResult BeginRound(string matchId)
+    {
+        EnsureConnected();
+        return SendCommand(new BeginRoundCommandPayload(matchId));
     }
 
     /// <summary>
@@ -149,10 +165,18 @@ public sealed class MultiplayerClientSessionService : IDisposable
     public HostSessionSnapshot RequestResync()
     {
         EnsureConnected();
-        CurrentSnapshot = transport.GetSnapshot(JoinCode, ParticipantId);
-        SnapshotUpdated?.Invoke(this, CurrentSnapshot);
-        LastStatusMessage = "Snapshot resync completed.";
-        return CurrentSnapshot;
+        UpdateCurrentSnapshot(transport.GetSnapshot(JoinCode, ParticipantId), Role, "Snapshot resync completed.");
+        SnapshotUpdated?.Invoke(this, CurrentSnapshot!);
+        return CurrentSnapshot!;
+    }
+
+    /// <summary>
+    /// Places one spectator wager for the active tournament.
+    /// </summary>
+    public SessionCommandResult PlaceBet(string matchId, Guid predictedWinnerTeamId, int amount)
+    {
+        EnsureConnected();
+        return SendCommand(new PlaceBetCommandPayload(matchId, predictedWinnerTeamId, amount));
     }
 
     /// <summary>
@@ -162,6 +186,15 @@ public sealed class MultiplayerClientSessionService : IDisposable
     {
         EnsureConnected();
         return SendCommand(new HeartbeatCommandPayload());
+    }
+
+    /// <summary>
+    /// Sends the latest fighter movement input for this participant.
+    /// </summary>
+    public SessionCommandResult SendCombatInput(Vector2 movement)
+    {
+        EnsureConnected();
+        return SendCommand(new CombatInputCommandPayload(movement.X, movement.Y));
     }
 
     /// <summary>
@@ -229,9 +262,8 @@ public sealed class MultiplayerClientSessionService : IDisposable
         switch (envelope.Payload)
         {
             case SnapshotEventPayload snapshotPayload:
-                CurrentSnapshot = snapshotPayload.Snapshot;
+                UpdateCurrentSnapshot(snapshotPayload.Snapshot, Role, "Received snapshot update from host.");
                 SnapshotUpdated?.Invoke(this, snapshotPayload.Snapshot);
-                LastStatusMessage = "Received snapshot update from host.";
                 break;
 
             case SessionClosedEventPayload closedPayload:

@@ -10,8 +10,10 @@ namespace Arena.Infrastructure.Multiplayer;
 /// </summary>
 public sealed class MultiplayerHostSessionCoordinator
 {
-    private const int SnapshotSchemaVersion = 1;
+    private const int SnapshotSchemaVersion = 2;
     private const int StartingSpectatorBalance = 1000;
+    private static readonly TimeSpan CombatPumpInterval = TimeSpan.FromMilliseconds(5);
+    private static readonly TimeSpan CombatSimulationStep = TimeSpan.FromMilliseconds(500);
 
     private readonly object gate = new();
     private readonly Dictionary<Guid, ParticipantState> participants = [];
@@ -19,6 +21,11 @@ public sealed class MultiplayerHostSessionCoordinator
     private readonly BetSettlementService betSettlementService;
     private readonly List<Bet> openBets = [];
     private readonly Dictionary<Guid, int> spectatorBalances = [];
+    private readonly EvolutionPhaseService evolutionPhaseService;
+    private readonly BetSettlementService betSettlementService;
+    private readonly List<Bet> openBets = [];
+    private readonly Dictionary<Guid, Vector2> latestCombatMovementByParticipant = [];
+    private readonly HashSet<Guid> pendingEvolutionTeamIds = [];
     private readonly IReadOnlyList<Team> seededTeams;
     private readonly TimeProvider timeProvider;
     private readonly TournamentBracketService tournamentBracketService;
@@ -26,6 +33,11 @@ public sealed class MultiplayerHostSessionCoordinator
     private readonly HashSet<Guid> activeRoundTeamIds = [];
     private readonly HashSet<Guid> pendingEvolutionTeamIds = [];
 
+    private CombatMatchRequest? activeCombatRequest;
+    private CombatMatchSimulator? activeCombatSimulator;
+    private CombatMatchSnapshot? activeCombatSnapshot;
+    private CancellationTokenSource? activeCombatPumpCancellationSource;
+    private Task? activeCombatPumpTask;
     private TournamentBracket? bracket;
     private SessionCombatStateSnapshot? combatState;
     private bool isClosed;
@@ -45,10 +57,15 @@ public sealed class MultiplayerHostSessionCoordinator
         TimeProvider? timeProvider = null,
         EvolutionPhaseService? evolutionPhaseService = null,
         BetSettlementService? betSettlementService = null)
+        TimeProvider? timeProvider = null,
+        EvolutionPhaseService? evolutionPhaseService = null,
+        BetSettlementService? betSettlementService = null)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(seededTeams);
         this.tournamentBracketService = tournamentBracketService ?? throw new ArgumentNullException(nameof(tournamentBracketService));
+        this.evolutionPhaseService = evolutionPhaseService ?? new EvolutionPhaseService();
+        this.betSettlementService = betSettlementService ?? new BetSettlementService();
         this.evolutionPhaseService = evolutionPhaseService ?? new EvolutionPhaseService();
         this.betSettlementService = betSettlementService ?? new BetSettlementService();
 
@@ -146,42 +163,23 @@ public sealed class MultiplayerHostSessionCoordinator
 
         HostSessionSnapshot? snapshotToPublish = null;
         SessionCommandResult result;
+        var shouldStartPump = false;
 
         lock (gate)
         {
-            if (isClosed)
-            {
-                return SessionCommandResult.Failed("The host session is already closed.");
-            }
-
-            if (stage != SessionStage.TournamentInProgress || bracket is null)
-            {
-                return SessionCommandResult.Failed("The tournament must be started before beginning a combat round.");
-            }
-
-            if (!string.IsNullOrEmpty(activeRoundMatchId))
-            {
-                return SessionCommandResult.Failed("A combat round is already active.");
-            }
-
-            var match = bracket.GetMatch(matchId.Trim());
-            if (match.State != BracketMatchState.Ready || !match.TeamAId.HasValue || !match.TeamBId.HasValue)
-            {
-                return SessionCommandResult.Failed("The selected match is not ready to start a combat round.");
-            }
-
-            activeRoundMatchId = match.Id;
-            activeRoundTeamIds.Clear();
-            activeRoundTeamIds.Add(match.TeamAId.Value);
-            activeRoundTeamIds.Add(match.TeamBId.Value);
-
-            RefreshAllParticipantRolesLocked();
-            revision++;
-            snapshotToPublish = CreateSnapshotLocked();
-            result = SessionCommandResult.Success($"Active combat round started for match '{match.Id}'.");
+            result = BeginRoundLocked(matchId.Trim(), out snapshotToPublish, out shouldStartPump);
         }
 
-        SnapshotUpdated?.Invoke(this, snapshotToPublish!);
+        if (shouldStartPump)
+        {
+            StartCombatPump();
+        }
+
+        if (snapshotToPublish is not null)
+        {
+            SnapshotUpdated?.Invoke(this, snapshotToPublish);
+        }
+
         return result;
     }
 
@@ -200,9 +198,35 @@ public sealed class MultiplayerHostSessionCoordinator
 
         lock (gate)
         {
-            if (isClosed)
+            result = CompleteRoundLocked(winnerTeamId, completedAt, out snapshotToPublish, cancelCombatPump: true);
+        }
+
+        if (snapshotToPublish is not null)
+        {
+            SnapshotUpdated?.Invoke(this, snapshotToPublish);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Places one spectator bet in the authoritative session.
+    /// </summary>
+    public SessionCommandResult PlaceBet(Guid participantId, string matchId, Guid predictedWinnerTeamId, int amount)
+    {
+        if (participantId == Guid.Empty)
+        {
+            throw new ArgumentException("Participant id must be a non-empty GUID.", nameof(participantId));
+        }
+
+        HostSessionSnapshot? snapshotToPublish;
+        SessionCommandResult result;
+
+        lock (gate)
+        {
+            if (!participants.TryGetValue(participantId, out var participant))
             {
-                return SessionCommandResult.Failed("The host session is already closed.");
+                return SessionCommandResult.Failed("The participant was not found in the host session.");
             }
 
             if (stage != SessionStage.TournamentInProgress || bracket is null)
@@ -267,6 +291,27 @@ public sealed class MultiplayerHostSessionCoordinator
 
         SnapshotUpdated?.Invoke(this, snapshotToPublish!);
         return result;
+    }
+
+    /// <summary>
+    /// Receives one participant's latest combat input.
+    /// </summary>
+    public SessionCommandResult ReceiveCombatInput(Guid participantId, Vector2 movement)
+    {
+        if (participantId == Guid.Empty)
+        {
+            throw new ArgumentException("Participant id must be a non-empty GUID.", nameof(participantId));
+        }
+
+        lock (gate)
+        {
+            if (!participants.TryGetValue(participantId, out var participant))
+            {
+                return SessionCommandResult.Failed("The participant was not found in the host session.");
+            }
+
+            return HandleCombatInputLocked(participant, movement);
+        }
     }
 
     /// <summary>
@@ -404,6 +449,7 @@ public sealed class MultiplayerHostSessionCoordinator
 
         HostSessionSnapshot? snapshotToPublish = null;
         string? closeReason = null;
+        var shouldStartPump = false;
 
         SessionCommandResult result;
         lock (gate)
@@ -451,6 +497,11 @@ public sealed class MultiplayerHostSessionCoordinator
                 CombatInputCommandPayload combatInput => HandleCombatInputLocked(participant, combatInput, out snapshotToPublish),
                 _ => SessionCommandResult.Failed($"Payload '{envelope.Payload.PayloadType}' is not supported by the host.")
             };
+        }
+
+        if (shouldStartPump)
+        {
+            StartCombatPump();
         }
 
         if (snapshotToPublish is not null)
@@ -632,6 +683,14 @@ public sealed class MultiplayerHostSessionCoordinator
             {
                 participant.IsConnected = false;
             }
+
+            CancelActiveCombatPumpLocked();
+            activeCombatRequest = null;
+            activeCombatSimulator = null;
+            activeCombatSnapshot = null;
+            activeRoundMatchId = null;
+            activeRoundTeamIds.Clear();
+            latestCombatMovementByParticipant.Clear();
         }
 
         SessionClosed?.Invoke(this, trimmedReason);
@@ -678,24 +737,297 @@ public sealed class MultiplayerHostSessionCoordinator
             return SessionCommandResult.Failed("The selected team was not found in the seeded tournament teams.");
         }
 
-        var alreadyAssignedCount = participants.Values.Count(
-            candidate =>
+        if (bracket is not null && !IsTeamStillAliveLocked(teamId))
+        {
+            return SessionCommandResult.Failed("The selected team is no longer active in the bracket.");
+        }
+
+        if (IsTeamInActiveRoundLocked(teamId))
+        {
+            return SessionCommandResult.Failed("The selected team is already in an active combat round.");
+        }
+
+        var team = seededTeams.Single(entry => entry.Id == teamId);
+        var occupiedRoles = participants.Values
+            .Where(candidate =>
                 candidate.ParticipantId != participantId &&
                 candidate.PreferredRole == SessionParticipantRole.Player &&
-                candidate.AssignedTeamId == teamId);
+                candidate.AssignedTeamId == teamId &&
+                candidate.AssignedTeamRole.HasValue)
+            .Select(candidate => candidate.AssignedTeamRole!.Value)
+            .ToHashSet();
 
-        if (alreadyAssignedCount >= 2)
+        var assignedRole = team.Players
+            .OrderBy(player => player.Role)
+            .Select(player => player.Role)
+            .FirstOrDefault(role => !occupiedRoles.Contains(role));
+
+        if (occupiedRoles.Count >= team.Players.Count || occupiedRoles.Contains(assignedRole) && team.Players.Count > 0)
         {
             return SessionCommandResult.Failed("The selected team already has two assigned players.");
         }
 
         participant.AssignedTeamId = teamId;
+        participant.AssignedTeamRole = assignedRole;
         participant.IsRoundPlaySuspended = false;
         RefreshParticipantRoleLocked(participant);
 
         revision++;
         snapshotToPublish = CreateSnapshotLocked();
         return SessionCommandResult.Success("Player assigned to team.");
+    }
+
+    private SessionCommandResult BeginRoundLocked(string matchId, out HostSessionSnapshot? snapshotToPublish, out bool shouldStartPump)
+    {
+        snapshotToPublish = null;
+        shouldStartPump = false;
+
+        if (isClosed)
+        {
+            return SessionCommandResult.Failed("The host session is already closed.");
+        }
+
+        if (stage != SessionStage.TournamentInProgress || bracket is null)
+        {
+            return SessionCommandResult.Failed("The tournament must be started before beginning a combat round.");
+        }
+
+        if (pendingEvolutionTeamIds.Count > 0)
+        {
+            return SessionCommandResult.Failed("Resolve the pending evolution phase before starting the next combat round.");
+        }
+
+        if (!string.IsNullOrEmpty(activeRoundMatchId))
+        {
+            return SessionCommandResult.Failed("A combat round is already active.");
+        }
+
+        var match = bracket.GetMatch(matchId);
+        if (match.State != BracketMatchState.Ready || !match.TeamAId.HasValue || !match.TeamBId.HasValue)
+        {
+            return SessionCommandResult.Failed("The selected match is not ready to start a combat round.");
+        }
+
+        activeRoundMatchId = match.Id;
+        activeRoundTeamIds.Clear();
+        activeRoundTeamIds.Add(match.TeamAId.Value);
+        activeRoundTeamIds.Add(match.TeamBId.Value);
+        latestCombatMovementByParticipant.Clear();
+
+        activeCombatRequest = CreateCombatMatchRequestLocked(match);
+        activeCombatSimulator = new CombatMatchSimulator(activeCombatRequest);
+        activeCombatSnapshot = activeCombatSimulator.Snapshot;
+
+        RefreshAllParticipantRolesLocked();
+        revision++;
+        snapshotToPublish = CreateSnapshotLocked();
+        shouldStartPump = true;
+        return SessionCommandResult.Success($"Active combat round started for match '{match.Id}'.");
+    }
+
+    private SessionCommandResult CompleteRoundLocked(
+        Guid winnerTeamId,
+        DateTimeOffset? completedAt,
+        out HostSessionSnapshot? snapshotToPublish,
+        bool cancelCombatPump)
+    {
+        snapshotToPublish = null;
+
+        if (isClosed)
+        {
+            return SessionCommandResult.Failed("The host session is already closed.");
+        }
+
+        if (stage != SessionStage.TournamentInProgress || bracket is null)
+        {
+            return SessionCommandResult.Failed("The tournament must be started before completing a combat round.");
+        }
+
+        if (string.IsNullOrWhiteSpace(activeRoundMatchId))
+        {
+            return SessionCommandResult.Failed("No combat round is currently active.");
+        }
+
+        BracketMatch match;
+        try
+        {
+            match = bracket.GetMatch(activeRoundMatchId);
+        }
+        catch (Exception exception)
+        {
+            return SessionCommandResult.Failed(exception.Message);
+        }
+
+        if (!match.TeamAId.HasValue || !match.TeamBId.HasValue)
+        {
+            return SessionCommandResult.Failed("The active match is missing one or more teams.");
+        }
+
+        RoundResult roundResult;
+        try
+        {
+            roundResult = tournamentBracketService.RecordMatchResult(bracket, activeRoundMatchId, winnerTeamId, completedAt);
+        }
+        catch (Exception exception)
+        {
+            return SessionCommandResult.Failed(exception.Message);
+        }
+
+        SettleBetsForMatchLocked(roundResult.MatchId, roundResult.WinnerTeamId);
+
+        if (!bracket.IsCompleted)
+        {
+            pendingEvolutionTeamIds.Clear();
+            pendingEvolutionTeamIds.Add(match.TeamAId.Value);
+            pendingEvolutionTeamIds.Add(match.TeamBId.Value);
+        }
+        else
+        {
+            pendingEvolutionTeamIds.Clear();
+        }
+
+        if (cancelCombatPump)
+        {
+            CancelActiveCombatPumpLocked();
+        }
+
+        activeCombatRequest = null;
+        activeCombatSimulator = null;
+        activeCombatSnapshot = null;
+        activeRoundMatchId = null;
+        activeRoundTeamIds.Clear();
+        latestCombatMovementByParticipant.Clear();
+
+        RefreshAllParticipantRolesLocked();
+        revision++;
+        snapshotToPublish = CreateSnapshotLocked();
+        return SessionCommandResult.Success($"Round '{roundResult.MatchId}' completed.");
+    }
+
+    private SessionCommandResult PlaceBetLocked(
+        ParticipantState participant,
+        string matchId,
+        Guid predictedWinnerTeamId,
+        int amount,
+        out HostSessionSnapshot? snapshotToPublish)
+    {
+        snapshotToPublish = null;
+
+        if (isClosed)
+        {
+            return SessionCommandResult.Failed("The host session is already closed.");
+        }
+
+        if (stage != SessionStage.TournamentInProgress || bracket is null)
+        {
+            return SessionCommandResult.Failed("The tournament must be started before placing bets.");
+        }
+
+        if (!participant.IsConnected)
+        {
+            return SessionCommandResult.Failed("Disconnected participants cannot place bets.");
+        }
+
+        if (!spectatorBalances.TryGetValue(participant.ParticipantId, out var balance))
+        {
+            return SessionCommandResult.Failed("Only spectator participants can place bets.");
+        }
+
+        if (string.IsNullOrWhiteSpace(matchId))
+        {
+            return SessionCommandResult.Failed("Match id is required.");
+        }
+
+        if (predictedWinnerTeamId == Guid.Empty)
+        {
+            return SessionCommandResult.Failed("Predicted winner id must be a non-empty GUID.");
+        }
+
+        if (amount <= 0)
+        {
+            return SessionCommandResult.Failed("Bet amount must be greater than zero.");
+        }
+
+        var trimmedMatchId = matchId.Trim();
+        BracketMatch match;
+        try
+        {
+            match = bracket.GetMatch(trimmedMatchId);
+        }
+        catch (Exception exception)
+        {
+            return SessionCommandResult.Failed(exception.Message);
+        }
+
+        if (match.State != BracketMatchState.Ready || !match.TeamAId.HasValue || !match.TeamBId.HasValue)
+        {
+            return SessionCommandResult.Failed("Bets can only be placed on ready matches before combat starts.");
+        }
+
+        if (predictedWinnerTeamId != match.TeamAId.Value && predictedWinnerTeamId != match.TeamBId.Value)
+        {
+            return SessionCommandResult.Failed("The selected winner does not belong to the selected match.");
+        }
+
+        if (amount > balance)
+        {
+            return SessionCommandResult.Failed("A spectator cannot bet more than the current tournament balance.");
+        }
+
+        if (openBets.Any(bet => bet.SpectatorId == participant.ParticipantId && string.Equals(bet.MatchId, trimmedMatchId, StringComparison.Ordinal)))
+        {
+            return SessionCommandResult.Failed("Each spectator can only place one active bet per round.");
+        }
+
+        openBets.Add(new Bet(Guid.NewGuid(), participant.ParticipantId, trimmedMatchId, predictedWinnerTeamId, amount));
+        revision++;
+        snapshotToPublish = CreateSnapshotLocked();
+        return SessionCommandResult.Success("Bet placed.");
+    }
+
+    private SessionCommandResult SubmitEvolutionLocked(
+        ParticipantState participant,
+        Guid teamId,
+        IReadOnlyList<SessionEvolutionChoicePayload> choices,
+        out HostSessionSnapshot? snapshotToPublish)
+    {
+        snapshotToPublish = null;
+
+        if (isClosed)
+        {
+            return SessionCommandResult.Failed("The host session is already closed.");
+        }
+
+        if (bracket is null)
+        {
+            return SessionCommandResult.Failed("The tournament must be started before applying evolution choices.");
+        }
+
+        if (!pendingEvolutionTeamIds.Contains(teamId))
+        {
+            return SessionCommandResult.Failed("The selected team is not waiting on an evolution submission.");
+        }
+
+        if (!IsParticipantAuthorizedForTeamLocked(participant, teamId))
+        {
+            return SessionCommandResult.Failed("Only the host or a player assigned to that team can submit the evolution phase.");
+        }
+
+        try
+        {
+            evolutionPhaseService.ApplyChoices(
+                bracket.Teams[teamId],
+                choices.Select(choice => new EvolutionChoice(choice.PlayerId, choice.ReplacementAbilityId, choice.BuffType)));
+        }
+        catch (Exception exception)
+        {
+            return SessionCommandResult.Failed(exception.Message);
+        }
+
+        pendingEvolutionTeamIds.Remove(teamId);
+        revision++;
+        snapshotToPublish = CreateSnapshotLocked();
+        return SessionCommandResult.Success("Evolution choices applied.");
     }
 
     private HostSessionSnapshot CreateSnapshotLocked()
@@ -710,6 +1042,7 @@ public sealed class MultiplayerHostSessionCoordinator
                     participant.Role,
                     participant.PreferredRole,
                     participant.AssignedTeamId,
+                    participant.AssignedTeamRole,
                     participant.IsConnected,
                     participant.IsRoundPlaySuspended,
                     participant.LastHeartbeatAtUtc))
@@ -844,12 +1177,14 @@ public sealed class MultiplayerHostSessionCoordinator
 
         participant.IsConnected = false;
         participant.LastHeartbeatAtUtc = timeProvider.GetUtcNow();
+        latestCombatMovementByParticipant.Remove(participantId);
 
         var shouldRemoveParticipant = stage == SessionStage.Lobby && participant.PreferredRole == SessionParticipantRole.Spectator;
         if (shouldRemoveParticipant)
         {
             participants.Remove(participantId);
             spectatorBalances.Remove(participantId);
+            openBets.RemoveAll(bet => bet.SpectatorId == participantId);
         }
 
         revision++;
@@ -891,6 +1226,39 @@ public sealed class MultiplayerHostSessionCoordinator
 
         snapshotToPublish = CreateSnapshotLocked();
         return SessionCommandResult.Success("Tournament started by host.");
+    }
+
+    private SessionCommandResult HandleCombatInputLocked(ParticipantState participant, Vector2 movement)
+    {
+        if (isClosed)
+        {
+            return SessionCommandResult.Failed("The host session is already closed.");
+        }
+
+        if (activeCombatSimulator is null || activeCombatRequest is null || string.IsNullOrWhiteSpace(activeRoundMatchId))
+        {
+            return SessionCommandResult.Failed("No combat round is currently active.");
+        }
+
+        if (!participant.IsConnected)
+        {
+            return SessionCommandResult.Failed("Disconnected participants cannot send combat input.");
+        }
+
+        if (participant.PreferredRole != SessionParticipantRole.Player ||
+            !participant.AssignedTeamId.HasValue ||
+            !participant.AssignedTeamRole.HasValue)
+        {
+            return SessionCommandResult.Failed("Only assigned players can send combat input.");
+        }
+
+        if (!activeRoundTeamIds.Contains(participant.AssignedTeamId.Value))
+        {
+            return SessionCommandResult.Failed("The assigned team is not part of the active combat round.");
+        }
+
+        latestCombatMovementByParticipant[participant.ParticipantId] = movement;
+        return SessionCommandResult.Success("Combat input received.");
     }
 
     private bool IsTeamInActiveRoundLocked(Guid teamId)
@@ -1129,6 +1497,8 @@ public sealed class MultiplayerHostSessionCoordinator
         }
 
         public Guid? AssignedTeamId { get; set; }
+
+        public RoleType? AssignedTeamRole { get; set; }
 
         public bool IsConnected { get; set; }
 

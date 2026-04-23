@@ -358,13 +358,13 @@ These are the next highest-value tasks in the repository:
 4. Add migration/test fixtures for persistence-backed integration tests.
 5. Keep multiplayer reliability improving (disconnect/reconnect jitter, host shutdown messaging, transport timeout diagnostics).
 
-## 6. Definition Of The First Playable Milestone
+## 6. Status Of The First Playable Milestone
 
-The first milestone should be considered successful when all of the following are true:
+The first local playable milestone is effectively complete. The current codebase satisfies the original milestone in single-machine mode:
 
 1. A host can create a local tournament session.
 2. Eight teams can be seeded into a double-elimination bracket.
-3. Matches can be advanced through a controlled flow, even if combat is still simulated.
+3. Matches can be advanced through the current flow, including the fallback combat slice.
 4. Every completed round triggers the evolution phase.
 5. Final placements and a bettor leaderboard can be produced.
 6. Core tournament rules are covered by automated tests.

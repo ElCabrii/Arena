@@ -9,9 +9,22 @@ namespace Arena.Combat;
 public sealed class CombatMatchRequest
 {
     /// <summary>
-    /// Creates a new combat match request.
+    /// Creates a new combat match request using the local Phase 3 control layout.
     /// </summary>
     public CombatMatchRequest(string matchId, CombatTeamDefinition teamA, CombatTeamDefinition teamB, TimeSpan roundDuration)
+        : this(matchId, teamA, teamB, roundDuration, CombatControlAssignments.LocalDemo)
+    {
+    }
+
+    /// <summary>
+    /// Creates a new combat match request.
+    /// </summary>
+    public CombatMatchRequest(
+        string matchId,
+        CombatTeamDefinition teamA,
+        CombatTeamDefinition teamB,
+        TimeSpan roundDuration,
+        CombatControlAssignments controlAssignments)
     {
         if (string.IsNullOrWhiteSpace(matchId))
         {
@@ -20,6 +33,7 @@ public sealed class CombatMatchRequest
 
         ArgumentNullException.ThrowIfNull(teamA);
         ArgumentNullException.ThrowIfNull(teamB);
+        ArgumentNullException.ThrowIfNull(controlAssignments);
 
         if (teamA.TeamId == teamB.TeamId)
         {
@@ -35,6 +49,7 @@ public sealed class CombatMatchRequest
         TeamA = teamA;
         TeamB = teamB;
         RoundDuration = roundDuration;
+        ControlAssignments = controlAssignments;
     }
 
     /// <summary>
@@ -56,6 +71,31 @@ public sealed class CombatMatchRequest
     /// Gets the time limit for the round.
     /// </summary>
     public TimeSpan RoundDuration { get; }
+
+    /// <summary>
+    /// Gets which fighters should accept player input instead of AI control.
+    /// </summary>
+    public CombatControlAssignments ControlAssignments { get; }
+}
+
+/// <summary>
+/// Describes which fighter slots should consume player input during a round.
+/// </summary>
+public sealed record CombatControlAssignments(
+    bool TeamAMeleeIsPlayerControlled,
+    bool TeamARangedIsPlayerControlled,
+    bool TeamBMeleeIsPlayerControlled,
+    bool TeamBRangedIsPlayerControlled)
+{
+    /// <summary>
+    /// Gets the existing local control layout used by the desktop combat window.
+    /// </summary>
+    public static CombatControlAssignments LocalDemo { get; } = new(true, true, false, false);
+
+    /// <summary>
+    /// Gets a control layout where all four fighter slots accept player input.
+    /// </summary>
+    public static CombatControlAssignments AllPlayers { get; } = new(true, true, true, true);
 }
 
 /// <summary>
@@ -189,12 +229,26 @@ public sealed class CombatFighterDefinition
 public sealed class CombatInputFrame
 {
     /// <summary>
-    /// Creates a new movement input frame.
+    /// Creates a new movement input frame using the original Team A-only control layout.
     /// </summary>
     public CombatInputFrame(Vector2 teamAMeleeMovement, Vector2 teamARangedMovement)
+        : this(teamAMeleeMovement, teamARangedMovement, Vector2.Zero, Vector2.Zero)
+    {
+    }
+
+    /// <summary>
+    /// Creates a new movement input frame.
+    /// </summary>
+    public CombatInputFrame(
+        Vector2 teamAMeleeMovement,
+        Vector2 teamARangedMovement,
+        Vector2 teamBMeleeMovement,
+        Vector2 teamBRangedMovement)
     {
         TeamAMeleeMovement = teamAMeleeMovement;
         TeamARangedMovement = teamARangedMovement;
+        TeamBMeleeMovement = teamBMeleeMovement;
+        TeamBRangedMovement = teamBRangedMovement;
     }
 
     /// <summary>
@@ -211,6 +265,16 @@ public sealed class CombatInputFrame
     /// Gets the movement vector for the player-controlled ranged fighter.
     /// </summary>
     public Vector2 TeamARangedMovement { get; }
+
+    /// <summary>
+    /// Gets the movement vector for the Team B melee fighter when that slot is player-controlled.
+    /// </summary>
+    public Vector2 TeamBMeleeMovement { get; }
+
+    /// <summary>
+    /// Gets the movement vector for the Team B ranged fighter when that slot is player-controlled.
+    /// </summary>
+    public Vector2 TeamBRangedMovement { get; }
 }
 
 /// <summary>

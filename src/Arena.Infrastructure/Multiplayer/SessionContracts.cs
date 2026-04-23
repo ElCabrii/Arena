@@ -1,3 +1,4 @@
+using Arena.Combat;
 using Arena.Core.Players;
 using Arena.Core.Tournaments;
 
@@ -620,6 +621,7 @@ public sealed record SessionParticipantSnapshot(
     SessionParticipantRole Role,
     SessionParticipantRole PreferredRole,
     Guid? AssignedTeamId,
+    RoleType? AssignedTeamRole,
     bool IsConnected,
     bool IsRoundPlaySuspended,
     DateTimeOffset LastHeartbeatAtUtc);

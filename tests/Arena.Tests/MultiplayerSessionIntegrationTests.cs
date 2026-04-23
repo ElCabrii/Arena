@@ -1,3 +1,4 @@
+using System.Numerics;
 using Arena.Core.Players;
 using Arena.Core.Tournaments;
 using Arena.Infrastructure.Multiplayer;
@@ -150,10 +151,14 @@ public sealed class MultiplayerSessionIntegrationTests
 
         Assert.True(host.BeginRound("W1").Succeeded);
         Assert.True(host.CompleteRound(w1.TeamAId!.Value).Succeeded);
+        Assert.True(SubmitDefaultEvolution(host, w1.TeamAId.Value).Succeeded);
+        Assert.True(SubmitDefaultEvolution(host, w1.TeamBId.Value).Succeeded);
         Assert.True(transport.Disconnect(host.JoinCode, joinResponse.ParticipantId!.Value, "Dropped after round.").Succeeded);
 
         Assert.True(host.BeginRound("W2").Succeeded);
         Assert.True(host.CompleteRound(w2.TeamAId!.Value).Succeeded);
+        Assert.True(SubmitDefaultEvolution(host, w2.TeamAId.Value).Succeeded);
+        Assert.True(SubmitDefaultEvolution(host, w2.TeamBId.Value).Succeeded);
 
         var l1Snapshot = host.GetSnapshot(host.HostParticipantId);
         var l1 = Assert.Single(l1Snapshot.Bracket!.Matches.Where(match => match.MatchId == "L1"));
@@ -177,6 +182,63 @@ public sealed class MultiplayerSessionIntegrationTests
 
         Assert.Equal(SessionParticipantRole.Spectator, reconnectParticipant.Role);
         Assert.False(reconnectParticipant.IsRoundPlaySuspended);
+    }
+
+    [Fact]
+    public void RoundFlow_WhenDrivenByHostAuthority_SynchronizesBettingCombatAndEvolution()
+    {
+        var (transport, host) = CreateHostEnvironment();
+        var spectatorClient = new MultiplayerClientSessionService(transport);
+        var teamAPlayerClient = new MultiplayerClientSessionService(transport);
+        var teamBPlayerClient = new MultiplayerClientSessionService(transport);
+
+        Assert.True(spectatorClient.Join("Mina", host.JoinCode, SessionParticipantRole.Spectator).Accepted);
+        Assert.True(teamAPlayerClient.Join("Theo", host.JoinCode, SessionParticipantRole.Player).Accepted);
+        Assert.True(teamBPlayerClient.Join("Uma", host.JoinCode, SessionParticipantRole.Player).Accepted);
+        Assert.True(StartTournamentAsHost(transport, host).Succeeded);
+
+        var openingSnapshot = spectatorClient.RequestResync();
+        var openingMatch = Assert.Single(openingSnapshot.Bracket!.Matches.Where(match => match.MatchId == "W1"));
+
+        Assert.True(teamAPlayerClient.AssignToTeam(openingMatch.TeamAId!.Value).Succeeded);
+        Assert.True(teamBPlayerClient.AssignToTeam(openingMatch.TeamBId!.Value).Succeeded);
+        Assert.True(spectatorClient.PlaceBet(openingMatch.MatchId, openingMatch.TeamAId.Value, 250).Succeeded);
+
+        Assert.True(host.BeginRound(openingMatch.MatchId).Succeeded);
+
+        var activeSnapshot = spectatorClient.RequestResync();
+        Assert.NotNull(activeSnapshot.ActiveCombatSnapshot);
+        Assert.Contains(activeSnapshot.OpenBets, bet => bet.MatchId == openingMatch.MatchId && bet.Amount == 250);
+        Assert.Contains(activeSnapshot.Participants, participant => participant.ParticipantId == teamAPlayerClient.ParticipantId && participant.AssignedTeamRole.HasValue);
+        Assert.Contains(activeSnapshot.Participants, participant => participant.ParticipantId == teamBPlayerClient.ParticipantId && participant.AssignedTeamRole.HasValue);
+        Assert.Contains(activeSnapshot.ActiveCombatSnapshot!.TeamA.Fighters, fighter => fighter.IsPlayerControlled);
+        Assert.Contains(activeSnapshot.ActiveCombatSnapshot.TeamB.Fighters, fighter => fighter.IsPlayerControlled);
+
+        Assert.True(teamAPlayerClient.SendCombatInput(new Vector2(1f, 0f)).Succeeded);
+        Assert.True(teamBPlayerClient.SendCombatInput(new Vector2(-1f, 0f)).Succeeded);
+
+        var completed = SpinWait.SpinUntil(
+            () =>
+            {
+                var snapshot = spectatorClient.RequestResync();
+                return snapshot.ActiveCombatSnapshot is null && snapshot.PendingEvolutionTeamIds.Count == 2;
+            },
+            TimeSpan.FromSeconds(3));
+
+        Assert.True(completed);
+
+        var postRoundSnapshot = spectatorClient.CurrentSnapshot!;
+        Assert.Empty(postRoundSnapshot.OpenBets.Where(bet => bet.MatchId == openingMatch.MatchId));
+        Assert.Equal(2, postRoundSnapshot.PendingEvolutionTeamIds.Count);
+
+        foreach (var pendingTeamId in postRoundSnapshot.PendingEvolutionTeamIds)
+        {
+            Assert.True(SubmitDefaultEvolution(host, pendingTeamId).Succeeded);
+        }
+
+        var postEvolutionSnapshot = spectatorClient.RequestResync();
+        Assert.Empty(postEvolutionSnapshot.PendingEvolutionTeamIds);
+        Assert.NotEmpty(postEvolutionSnapshot.Bracket!.ReadyMatchIds);
     }
 
     [Fact]
@@ -352,6 +414,21 @@ public sealed class MultiplayerSessionIntegrationTests
                         new PlayerSlot(new UserProfile(Guid.NewGuid(), $"Team{seed}Ranged"), RoleType.Ranged, $"ranged-{seed}")
                     }))
             .ToArray();
+    }
+
+    private static SessionCommandResult SubmitDefaultEvolution(MultiplayerHostSessionCoordinator host, Guid teamId)
+    {
+        var snapshot = host.GetSnapshot(host.HostParticipantId);
+        var team = snapshot.Teams.Single(entry => entry.TeamId == teamId);
+        var choices = team.Players
+            .Select(
+                player => new SessionEvolutionChoicePayload(
+                    player.PlayerId,
+                    $"{player.CurrentAbilityId}-upgrade",
+                    player.Role == RoleType.Melee ? StatBuffType.Health : StatBuffType.DamageOutput))
+            .ToArray();
+
+        return host.SubmitEvolution(host.HostParticipantId, teamId, choices);
     }
 
     private sealed class MutableTimeProvider : TimeProvider
