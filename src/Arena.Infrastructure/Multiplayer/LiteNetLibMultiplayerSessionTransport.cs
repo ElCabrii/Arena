@@ -404,30 +404,6 @@ public sealed class LiteNetLibMultiplayerSessionTransport : IMultiplayerSessionT
                 dto.Reason = disconnect.Reason;
                 break;
 
-            case AssignPlayerTeamCommandPayload assignTeam:
-                dto.TeamId = assignTeam.TeamId;
-                break;
-
-            case PlaceBetCommandPayload placeBet:
-                dto.MatchId = placeBet.MatchId;
-                dto.PredictedWinnerTeamId = placeBet.PredictedWinnerTeamId;
-                dto.Amount = placeBet.Amount;
-                break;
-
-            case BeginRoundCommandPayload beginRound:
-                dto.MatchId = beginRound.MatchId;
-                break;
-
-            case SubmitEvolutionCommandPayload submitEvolution:
-                dto.TeamId = submitEvolution.TeamId;
-                dto.Choices = submitEvolution.Choices.ToArray();
-                break;
-
-            case CombatInputCommandPayload combatInput:
-                dto.MovementX = combatInput.MovementX;
-                dto.MovementY = combatInput.MovementY;
-                break;
-
             case SnapshotEventPayload snapshot:
                 dto.Snapshot = snapshot.Snapshot;
                 break;
@@ -453,18 +429,6 @@ public sealed class LiteNetLibMultiplayerSessionTransport : IMultiplayerSessionT
             SessionPayloadType.StartTournamentCommand => new StartTournamentCommandPayload(),
             SessionPayloadType.HeartbeatCommand => new HeartbeatCommandPayload(),
             SessionPayloadType.DisconnectCommand => new DisconnectCommandPayload(dto.Reason ?? throw new InvalidOperationException("Disconnect reason is required.")),
-            SessionPayloadType.AssignPlayerTeamCommand => new AssignPlayerTeamCommandPayload(dto.TeamId ?? throw new InvalidOperationException("Team id is required.")),
-            SessionPayloadType.PlaceBetCommand => new PlaceBetCommandPayload(
-                dto.MatchId ?? throw new InvalidOperationException("Match id is required."),
-                dto.PredictedWinnerTeamId ?? throw new InvalidOperationException("Predicted winner id is required."),
-                dto.Amount ?? throw new InvalidOperationException("Bet amount is required.")),
-            SessionPayloadType.BeginRoundCommand => new BeginRoundCommandPayload(dto.MatchId ?? throw new InvalidOperationException("Match id is required.")),
-            SessionPayloadType.SubmitEvolutionCommand => new SubmitEvolutionCommandPayload(
-                dto.TeamId ?? throw new InvalidOperationException("Team id is required."),
-                dto.Choices ?? throw new InvalidOperationException("Evolution choices are required.")),
-            SessionPayloadType.CombatInputCommand => new CombatInputCommandPayload(
-                dto.MovementX ?? throw new InvalidOperationException("Movement X is required."),
-                dto.MovementY ?? throw new InvalidOperationException("Movement Y is required.")),
             SessionPayloadType.SnapshotEvent => new SnapshotEventPayload(dto.Snapshot ?? throw new InvalidOperationException("Snapshot payload is required.")),
             SessionPayloadType.SessionClosedEvent => new SessionClosedEventPayload(dto.Reason ?? throw new InvalidOperationException("Close reason is required.")),
             SessionPayloadType.AssignPlayerToTeamCommand => new AssignPlayerToTeamCommandPayload(dto.TeamId ?? throw new InvalidOperationException("Team id is required.")),
