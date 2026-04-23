@@ -1,3 +1,5 @@
+using Arena.Core.Betting;
+using Arena.Core.Evolution;
 using Arena.Core.Players;
 using Arena.Core.Tournaments;
 
@@ -13,14 +15,19 @@ public sealed class MultiplayerHostSessionCoordinator
 
     private readonly object gate = new();
     private readonly Dictionary<Guid, ParticipantState> participants = [];
+    private readonly EvolutionPhaseService evolutionPhaseService;
+    private readonly BetSettlementService betSettlementService;
+    private readonly List<Bet> openBets = [];
     private readonly Dictionary<Guid, int> spectatorBalances = [];
     private readonly IReadOnlyList<Team> seededTeams;
     private readonly TimeProvider timeProvider;
     private readonly TournamentBracketService tournamentBracketService;
 
     private readonly HashSet<Guid> activeRoundTeamIds = [];
+    private readonly HashSet<Guid> pendingEvolutionTeamIds = [];
 
     private TournamentBracket? bracket;
+    private SessionCombatStateSnapshot? combatState;
     private bool isClosed;
     private string? activeRoundMatchId;
     private long revision;
@@ -35,11 +42,15 @@ public sealed class MultiplayerHostSessionCoordinator
         string joinCode,
         IReadOnlyList<Team> seededTeams,
         TournamentBracketService tournamentBracketService,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        EvolutionPhaseService? evolutionPhaseService = null,
+        BetSettlementService? betSettlementService = null)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(seededTeams);
         this.tournamentBracketService = tournamentBracketService ?? throw new ArgumentNullException(nameof(tournamentBracketService));
+        this.evolutionPhaseService = evolutionPhaseService ?? new EvolutionPhaseService();
+        this.betSettlementService = betSettlementService ?? new BetSettlementService();
 
         if (seededTeams.Count != 8)
         {
@@ -216,6 +227,37 @@ public sealed class MultiplayerHostSessionCoordinator
 
             activeRoundMatchId = null;
             activeRoundTeamIds.Clear();
+
+            var matchBets = openBets
+                .Where(bet => string.Equals(bet.MatchId, roundResult.MatchId, StringComparison.Ordinal))
+                .ToArray();
+
+            foreach (var settlement in betSettlementService.SettleBets(matchBets, winnerTeamId))
+            {
+                if (spectatorBalances.ContainsKey(settlement.SpectatorId))
+                {
+                    spectatorBalances[settlement.SpectatorId] += settlement.NetChange;
+                }
+            }
+
+            openBets.RemoveAll(bet => string.Equals(bet.MatchId, roundResult.MatchId, StringComparison.Ordinal));
+
+            pendingEvolutionTeamIds.Clear();
+            if (!bracket.IsCompleted)
+            {
+                var completedMatch = bracket.GetMatch(roundResult.MatchId);
+                if (completedMatch.TeamAId.HasValue)
+                {
+                    pendingEvolutionTeamIds.Add(completedMatch.TeamAId.Value);
+                }
+
+                if (completedMatch.TeamBId.HasValue)
+                {
+                    pendingEvolutionTeamIds.Add(completedMatch.TeamBId.Value);
+                }
+            }
+
+            combatState = null;
 
             RefreshAllParticipantRolesLocked();
             revision++;
@@ -403,6 +445,10 @@ public sealed class MultiplayerHostSessionCoordinator
                 StartTournamentCommandPayload => HandleStartTournamentLocked(participant, out snapshotToPublish),
                 HeartbeatCommandPayload => HandleHeartbeatLocked(participant, envelope.SentAtUtc),
                 DisconnectCommandPayload disconnect => DisconnectParticipantLocked(participant.ParticipantId, disconnect.Reason, out snapshotToPublish, out closeReason),
+                AssignPlayerToTeamCommandPayload assign => AssignPlayerToTeamLocked(participant.ParticipantId, assign.TeamId, out snapshotToPublish),
+                PlaceBetCommandPayload bet => HandlePlaceBetLocked(participant, bet, out snapshotToPublish),
+                SubmitEvolutionCommandPayload evolution => HandleSubmitEvolutionLocked(participant, evolution, out snapshotToPublish),
+                CombatInputCommandPayload combatInput => HandleCombatInputLocked(participant, combatInput, out snapshotToPublish),
                 _ => SessionCommandResult.Failed($"Payload '{envelope.Payload.PayloadType}' is not supported by the host.")
             };
         }
@@ -726,6 +772,19 @@ public sealed class MultiplayerHostSessionCoordinator
                     entry.Value))
             .ToArray();
 
+        var openBetSnapshots = openBets
+            .OrderByDescending(bet => bet.Amount)
+            .ThenBy(bet => bet.MatchId, StringComparer.Ordinal)
+            .Select(
+                bet => new SessionOpenBetSnapshot(
+                    bet.Id,
+                    bet.SpectatorId,
+                    participants.TryGetValue(bet.SpectatorId, out var spectator) ? spectator.Username : "Unknown",
+                    bet.MatchId,
+                    bet.PredictedWinnerTeamId,
+                    bet.Amount))
+            .ToArray();
+
         return new HostSessionSnapshot(
             SnapshotSchemaVersion,
             SessionId,
@@ -738,7 +797,10 @@ public sealed class MultiplayerHostSessionCoordinator
             participantSnapshots,
             teamSnapshots,
             bracketSnapshot,
-            spectatorBalanceSnapshots);
+                spectatorBalanceSnapshots,
+                openBetSnapshots,
+                pendingEvolutionTeamIds.OrderBy(id => id).ToArray(),
+                combatState);
     }
 
     private SessionCommandResult DisconnectParticipantLocked(
@@ -821,6 +883,9 @@ public sealed class MultiplayerHostSessionCoordinator
 
         bracket = tournamentBracketService.CreateBracket(seededTeams);
         stage = SessionStage.TournamentInProgress;
+        openBets.Clear();
+        pendingEvolutionTeamIds.Clear();
+        combatState = null;
         RefreshAllParticipantRolesLocked();
         revision++;
 
@@ -846,6 +911,134 @@ public sealed class MultiplayerHostSessionCoordinator
         }
 
         return teamState.IsActive;
+    }
+
+    private SessionCommandResult HandleCombatInputLocked(
+        ParticipantState participant,
+        CombatInputCommandPayload payload,
+        out HostSessionSnapshot? snapshotToPublish)
+    {
+        snapshotToPublish = null;
+
+        if (participant.Role != SessionParticipantRole.Player)
+        {
+            return SessionCommandResult.Failed("Only active players can send combat input.");
+        }
+
+        if (string.IsNullOrWhiteSpace(activeRoundMatchId))
+        {
+            return SessionCommandResult.Failed("Combat input requires an active combat round.");
+        }
+
+        combatState = new SessionCombatStateSnapshot(
+            payload.InputSequence,
+            participant.ParticipantId,
+            payload.MeleeMoveX,
+            payload.MeleeMoveY,
+            payload.RangedMoveX,
+            payload.RangedMoveY,
+            timeProvider.GetUtcNow(),
+            $"Input received for round '{activeRoundMatchId}'.");
+
+        revision++;
+        snapshotToPublish = CreateSnapshotLocked();
+        return SessionCommandResult.Success("Combat input accepted.");
+    }
+
+    private SessionCommandResult HandlePlaceBetLocked(
+        ParticipantState participant,
+        PlaceBetCommandPayload payload,
+        out HostSessionSnapshot? snapshotToPublish)
+    {
+        snapshotToPublish = null;
+
+        if (!spectatorBalances.TryGetValue(participant.ParticipantId, out var balance))
+        {
+            return SessionCommandResult.Failed("Only spectators can place bets.");
+        }
+
+        if (stage != SessionStage.TournamentInProgress || bracket is null)
+        {
+            return SessionCommandResult.Failed("Bets can only be placed during tournament play.");
+        }
+
+        if (payload.Amount > balance)
+        {
+            return SessionCommandResult.Failed("A spectator cannot bet more than the current tournament balance.");
+        }
+
+        var match = bracket.GetMatch(payload.MatchId);
+        if (match.State != BracketMatchState.Ready || !match.TeamAId.HasValue || !match.TeamBId.HasValue)
+        {
+            return SessionCommandResult.Failed("Bets can only be placed on ready matches.");
+        }
+
+        if (payload.PredictedWinnerTeamId != match.TeamAId.Value && payload.PredictedWinnerTeamId != match.TeamBId.Value)
+        {
+            return SessionCommandResult.Failed("The predicted winner is not part of the selected match.");
+        }
+
+        if (openBets.Any(existing =>
+                existing.SpectatorId == participant.ParticipantId &&
+                string.Equals(existing.MatchId, payload.MatchId, StringComparison.Ordinal)))
+        {
+            return SessionCommandResult.Failed("Each spectator can place one open bet per match.");
+        }
+
+        openBets.Add(new Bet(Guid.NewGuid(), participant.ParticipantId, payload.MatchId, payload.PredictedWinnerTeamId, payload.Amount));
+        spectatorBalances[participant.ParticipantId] = balance - payload.Amount;
+        revision++;
+        snapshotToPublish = CreateSnapshotLocked();
+        return SessionCommandResult.Success("Bet accepted.");
+    }
+
+    private SessionCommandResult HandleSubmitEvolutionLocked(
+        ParticipantState participant,
+        SubmitEvolutionCommandPayload payload,
+        out HostSessionSnapshot? snapshotToPublish)
+    {
+        snapshotToPublish = null;
+
+        if (stage != SessionStage.TournamentInProgress || bracket is null)
+        {
+            return SessionCommandResult.Failed("Evolution submissions require an active tournament.");
+        }
+
+        if (!pendingEvolutionTeamIds.Contains(payload.TeamId))
+        {
+            return SessionCommandResult.Failed("The selected team is not pending an evolution submission.");
+        }
+
+        if (participant.PreferredRole != SessionParticipantRole.Host && participant.AssignedTeamId != payload.TeamId)
+        {
+            return SessionCommandResult.Failed("Only the host or one of the assigned team players can submit evolution choices.");
+        }
+
+        EvolutionChoice[] choices;
+        try
+        {
+            choices = payload.Choices
+                .Select(choice => new EvolutionChoice(choice.PlayerId, choice.ReplacementAbilityId, choice.BuffType))
+                .ToArray();
+        }
+        catch (Exception exception)
+        {
+            return SessionCommandResult.Failed(exception.Message);
+        }
+
+        try
+        {
+            evolutionPhaseService.ApplyChoices(bracket.Teams[payload.TeamId], choices);
+        }
+        catch (Exception exception)
+        {
+            return SessionCommandResult.Failed(exception.Message);
+        }
+
+        pendingEvolutionTeamIds.Remove(payload.TeamId);
+        revision++;
+        snapshotToPublish = CreateSnapshotLocked();
+        return SessionCommandResult.Success("Evolution choices accepted.");
     }
 
     private void RefreshAllParticipantRolesLocked()

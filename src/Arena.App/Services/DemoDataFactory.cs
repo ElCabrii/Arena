@@ -60,21 +60,29 @@ internal static class DemoDataFactory
         return
         [
             new GameHistoryRecord(
+                Guid.NewGuid(),
                 DateTimeOffset.Now.AddDays(-7),
                 "Iron Vale",
                 "Glass Harbor",
                 "Northstar Union",
                 "Rune Vega",
                 1425,
-                "Local demo lobby 4812"),
+                "Local demo lobby 4812",
+                ["Winners R1: Iron Vale def. Glass Harbor"],
+                ["1. Rune Vega (1425)"],
+                ["Rune Vega", "Paz Circuit"]),
             new GameHistoryRecord(
+                Guid.NewGuid(),
                 DateTimeOffset.Now.AddDays(-3),
                 "Scarlet Meridian",
                 "Dawn Protocol",
                 "Ember Circuit",
                 "Mika Ledger",
                 1310,
-                "Local demo lobby 5734")
+                "Local demo lobby 5734",
+                ["Winners R1: Scarlet Meridian def. Dawn Protocol"],
+                ["1. Mika Ledger (1310)"],
+                ["Mika Ledger", "Talon Quill"])
         ];
     }
 

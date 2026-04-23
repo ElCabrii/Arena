@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using Arena.App.Services;
+using Arena.Infrastructure.Multiplayer;
 
 namespace Arena.App.ViewModels;
 
@@ -9,6 +10,7 @@ public sealed class HostLobbyViewModel : ViewModelBase
         LobbySessionService lobbySessionService,
         Action startTournament,
         Action goHome,
+        HostSessionSnapshot? remoteSnapshot = null,
         string? statusMessage = null)
     {
         ArgumentNullException.ThrowIfNull(lobbySessionService);
@@ -16,22 +18,38 @@ public sealed class HostLobbyViewModel : ViewModelBase
         ArgumentNullException.ThrowIfNull(goHome);
 
         var lobby = lobbySessionService.RequireCurrentLobby();
+        var snapshot = remoteSnapshot ?? lobbySessionService.CurrentRemoteSnapshot;
 
         IsHost = lobbySessionService.IsHost;
         HostName = lobby.Host.Username;
         JoinCode = lobby.JoinCode;
+        SessionModeLabel = lobbySessionService.SessionMode.ToString();
         StatusMessage = statusMessage ?? "Invite a spectator with the join code or start the seeded tournament immediately.";
-        Teams = lobby.Teams
-            .Select(
-                (team, index) => new TeamSummaryViewModel(
-                    index + 1,
-                    team.Name,
-                    string.Join(" | ", team.Players.Select(player => $"{player.Profile.Username} ({player.Role})"))))
-            .ToArray();
-        Spectators = lobby.Spectators
-            .OrderBy(profile => profile.Username, StringComparer.Ordinal)
-            .Select(profile => new SpectatorSummaryViewModel(profile.Username))
-            .ToArray();
+        Teams = snapshot is null
+            ? lobby.Teams
+                .Select(
+                    (team, index) => new TeamSummaryViewModel(
+                        index + 1,
+                        team.Name,
+                        string.Join(" | ", team.Players.Select(player => $"{player.Profile.Username} ({player.Role})"))))
+                .ToArray()
+            : snapshot.Teams
+                .Select(
+                    (team, index) => new TeamSummaryViewModel(
+                        index + 1,
+                        team.TeamName,
+                        string.Join(" | ", team.Players.Select(player => $"{player.Username} ({player.Role})"))))
+                .ToArray();
+        Spectators = snapshot is null
+            ? lobby.Spectators
+                .OrderBy(profile => profile.Username, StringComparer.Ordinal)
+                .Select(profile => new SpectatorSummaryViewModel(profile.Username))
+                .ToArray()
+            : snapshot.Participants
+                .Where(participant => participant.Role == SessionParticipantRole.Spectator && participant.IsConnected)
+                .OrderBy(participant => participant.Username, StringComparer.Ordinal)
+                .Select(participant => new SpectatorSummaryViewModel(participant.Username))
+                .ToArray();
 
         CanStartTournament = lobby.CanStartTournament && IsHost;
         BackCommand = new RelayCommand(goHome);
@@ -47,6 +65,8 @@ public sealed class HostLobbyViewModel : ViewModelBase
     public bool IsHost { get; }
 
     public string JoinCode { get; }
+
+    public string SessionModeLabel { get; }
 
     public IReadOnlyList<SpectatorSummaryViewModel> Spectators { get; }
 

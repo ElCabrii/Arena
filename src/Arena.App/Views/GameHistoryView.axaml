@@ -52,6 +52,33 @@
                            Text="{Binding TopBettorLabel}" />
                 <TextBlock Foreground="#475569"
                            Text="{Binding TournamentSummary}" />
+                <TextBlock Margin="0,8,0,0"
+                           FontWeight="SemiBold"
+                           Foreground="#1E293B"
+                           Text="Matches" />
+                <ItemsControl ItemsSource="{Binding MatchSummaries}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Foreground="#475569"
+                                 Text="{Binding}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Margin="0,8,0,0"
+                           FontWeight="SemiBold"
+                           Foreground="#1E293B"
+                           Text="Bettor Standings" />
+                <ItemsControl ItemsSource="{Binding BettorStandings}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Foreground="#0F766E"
+                                 Text="{Binding}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Margin="0,8,0,0"
+                           Foreground="#334155"
+                           Text="{Binding ParticipantsLabel}" />
               </StackPanel>
             </Border>
           </DataTemplate>

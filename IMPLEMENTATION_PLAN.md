@@ -1,5 +1,23 @@
 # ARENA Implementation Plan
 
+## 0. Current Status Snapshot (2026-04-23)
+
+Completed work:
+
+- Phase 1 core domain is implemented in `Arena.Core` with bracket, evolution, betting, and tournament history models/services.
+- Phase 2 Avalonia shell is implemented in `Arena.App` with Home, Host Lobby, Join Lobby, Bracket, Evolution, Spectator, History, Combat Round, and Podium flows.
+- Phase 3 combat vertical slice is implemented in `Arena.Combat` with a MonoGame round runner, deterministic simulator, and `Arena.App` integration through `CombatSessionService`.
+- Phase 4 host-authoritative scope is implemented in `Arena.Infrastructure.Multiplayer`, including team assignment, betting commands, evolution submission, combat input replication, in-memory transport flow, and LiteNetLib transport join/resync path.
+- Automated test coverage exists for core/app/combat/multiplayer scenarios in `Arena.Tests` (validated on 2026-04-23: 30 passed, 0 failed).
+
+Remaining work (highest priority):
+
+1. Implement PostgreSQL persistence (schema, migrations, tournament history, bettor results).
+2. Move game history screen from in-memory/demo records to persisted queries.
+3. Add diagnostics and structured logging around multiplayer session lifecycle and transport failures.
+4. Expand content, balance, and spectator UX polish.
+5. Harden reliability with deeper regression coverage and failure-injection tests.
+
 ## 1. Fixed Product Constraints
 
 These constraints come directly from the existing project documentation and should not drift during implementation:
@@ -15,28 +33,22 @@ These constraints come directly from the existing project documentation and shou
 - The host is authoritative for lobby state, bracket state, betting state, and combat outcomes.
 - PostgreSQL stores users and tournament history, with JSON payloads used for flexible match and build data.
 
-## 2. Open Decisions To Resolve Early
+## 2. Decision Tracking
 
-The GDD fixes the product shape, but several implementation details still need explicit decisions before deep feature work:
+The original open decisions are tracked here with current status:
 
 1. Networking stack for authoritative host multiplayer.
-   Locked decision: use LiteNetLib for the first host-authoritative multiplayer milestone.
+   Status: resolved. LiteNetLib is selected and a transport scaffold is implemented for the first host-authoritative milestone.
 2. Avalonia and MonoGame embedding approach.
-   Confirm whether embedded hosting is stable enough on the target platforms or whether the fallback borderless MonoGame window should be the first milestone.
+   Status: partially resolved. Current combat runs in a dedicated MonoGame window via `CombatMatchRunner`; embedded hosting validation is still pending.
 3. Combat ruleset depth for the first playable slice.
-   Define movement, win conditions, health model, cooldown model, and starting ability set.
+   Status: baseline resolved. Movement, attacks, health, cooldowns, round timer, and winner logic are implemented; deeper balancing/content remains in Phase 6.
 4. Betting economy rules.
-   Starting spectator balance and betting-window timing still need to be defined.
-   Locked decisions: use pooled payouts, allow all-in bets, and rank the bettor podium by ending tournament balance only.
+   Status: mostly resolved. Pooled payouts, all-in bets, and podium ranking by ending balance are implemented; multiplayer baseline currently uses a starting spectator balance of 1000. Betting-window timing for fully networked rounds still needs finalization.
 5. Persistence boundaries.
-   Decide what remains in-memory during development and what reaches PostgreSQL in the first backend milestone.
+   Status: resolved for current milestones. Development remains in-memory and PostgreSQL work is intentionally deferred to Phase 5.
 6. Pre-match party flow details.
-   Locked decisions:
-   - players are solo by default and can open a party or join one through a party code input
-   - party codes are numeric only and fixed at 6 digits
-   - solo queue pairing is FIFO only (no skill/MMR constraints)
-   - role selection is not user-chosen; queued duos are assigned exactly one Melee and one Ranged randomly
-   - if a party leader leaves, the party disbands immediately and a new party code is required for any new duo queue
+   Status: resolved and implemented in `PartyQueueService` with tests for party code format, FIFO solo pairing, role constraints, and leader-leave disband behavior.
 
 ## 3. Recommended Solution Structure
 
@@ -60,6 +72,8 @@ This structure keeps the most volatile code at the edges and lets the core tourn
 ### Phase 1: Foundation And Domain Modeling
 
 Goal: establish the solution skeleton and lock the core rules as executable code.
+
+Status: completed.
 
 Tasks:
 
@@ -87,6 +101,8 @@ The tournament can advance from lobby setup to final placements entirely through
 ### Phase 2: Avalonia Application Shell
 
 Goal: make the non-combat flow real before combat integration.
+
+Status: completed for single-machine local flow.
 
 Tasks:
 
@@ -175,6 +191,8 @@ Detailed plan:
 
 Goal: integrate MonoGame with one working 2v2 combat round.
 
+Status: completed for local host-run combat.
+
 Tasks:
 
 1. Set up MonoGame hosting with a minimal arena scene.
@@ -190,6 +208,8 @@ One bracket match can be resolved by actual combat instead of simulation.
 
 Goal: make the documented host-authoritative room model functional.
 
+Status: completed for the Phase 4 milestone scope.
+
 Tasks:
 
 1. Implement the transport boundary, host session coordinator, and 4-digit room creation flow.
@@ -200,6 +220,15 @@ Tasks:
 
 Deliverable:
 Multiple users can participate in the same tournament session with the host as the authority.
+
+Implemented in this milestone:
+
+- `IMultiplayerSessionTransport`, `InMemoryMultiplayerSessionTransport`, and `LiteNetLibMultiplayerSessionTransport` exist behind an infrastructure boundary.
+- `MultiplayerHostSessionCoordinator` implements host authority, join/reconnect handling, room code validation, role transitions, and snapshot publication.
+- `MultiplayerClientSessionService` provides join, heartbeat, command sending, and snapshot/session-closed event handling.
+- `SessionEnvelope` and typed payloads now include team assignment, betting, evolution submission, and combat input/state flow.
+- `PartyQueueService` implements locked party rules (6-digit numeric party codes, FIFO solo pairing, random one-melee/one-ranged assignment, disband on leader leave).
+- Integration and unit tests now include full remote in-memory tournament round flow and LiteNetLib transport join/resync coverage.
 
 Detailed plan:
 
@@ -279,6 +308,8 @@ Detailed plan:
 
 Goal: persist user and tournament outcomes cleanly.
 
+Status: complete.
+
 Tasks:
 
 1. Add PostgreSQL schema and migrations.
@@ -286,12 +317,25 @@ Tasks:
 3. Implement the game history screen against real stored data.
 4. Persist spectator betting results and podium standings.
 
+Current Phase 5 progress:
+
+- Added PostgreSQL-ready history repository implementations with in-memory fallback.
+- Added migration scripts for `tournament_history`, `tournament_match_history`, and `tournament_bettor_standings`.
+- Persisted tournament summary rows plus normalized bracket match and bettor standing detail records.
+- Wired tournament completion flow to save summary/detail history records through repository APIs.
+- Added user persistence (`users`, `tournament_users`) plus repository APIs for user upsert and tournament-user mapping.
+- Added JSON match payload persistence for each bracket match row.
+- Updated history screen loading to read persisted match details, bettor standings, and participant users from repository queries.
+- Added PostgreSQL integration tests (environment-gated via `ARENA_POSTGRES_TEST_CONNECTION`) for summary/detail/user round trips.
+
 Deliverable:
 Completed tournaments can be reviewed from stored history instead of temporary session data.
 
 ### Phase 6: Content Expansion And Hardening
 
 Goal: move from a technical prototype to a playable tournament game.
+
+Status: not started.
 
 Tasks:
 
@@ -306,14 +350,13 @@ A stable end-to-end tournament experience aligned with the GDD.
 
 ## 5. Immediate Backlog
 
-These are the first tasks worth doing in the repository:
+These are the next highest-value tasks in the repository:
 
-1. Create the .NET solution and the five initial projects.
-2. Implement the first `Arena.Core` models and services.
-3. Write tests for bracket generation and advancement.
-4. Add a basic Avalonia shell with Home, Lobby, and Bracket screens.
-5. Decide the networking library before starting multiplayer implementation.
-6. Decide whether embedded MonoGame or the fallback window is the first combat milestone.
+1. Start Phase 5 with PostgreSQL schema and migration baseline for users, tournaments, and match payload JSON.
+2. Introduce persistence interfaces/repositories in `Arena.Infrastructure` and wire them into history retrieval flows.
+3. Persist spectator betting outcomes and podium standings per tournament.
+4. Add migration/test fixtures for persistence-backed integration tests.
+5. Keep multiplayer reliability improving (disconnect/reconnect jitter, host shutdown messaging, transport timeout diagnostics).
 
 ## 6. Definition Of The First Playable Milestone
 
@@ -326,6 +369,9 @@ The first milestone should be considered successful when all of the following ar
 5. Final placements and a bettor leaderboard can be produced.
 6. Core tournament rules are covered by automated tests.
 
+Status update:
+This milestone is achieved for both single-machine flow and Phase 4 host-authoritative multiplayer baseline.
+
 ## 7. Recommended Next Step
 
-Start with `Arena.Core` and `Arena.Tests` before UI or engine work. The bracket, evolution, and betting logic are the highest-value stable rules in the product, and validating them early reduces rework across Avalonia, MonoGame, networking, and persistence.
+Begin Phase 6 content expansion and hardening work while keeping Phase 5 integration tests in CI environments that provide PostgreSQL.

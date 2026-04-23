@@ -12,7 +12,7 @@ public sealed partial class JoinLobbyViewModel : ViewModelBase
     public JoinLobbyViewModel(
         string username,
         string? activeJoinCode,
-        Action<string, string, JoinRole> joinLobby,
+        Action<string, string, JoinRole, string, int, MultiplayerSessionMode> joinLobby,
         Action goHome,
         string? statusMessage = null)
     {
@@ -21,14 +21,18 @@ public sealed partial class JoinLobbyViewModel : ViewModelBase
 
         Username = username;
         JoinCode = activeJoinCode ?? string.Empty;
+        HostAddress = "127.0.0.1";
+        HostPort = "18001";
+        SelectedSessionMode = MultiplayerSessionMode.LocalMock;
         ActiveJoinCodeHint = activeJoinCode is null
-            ? "No host lobby is active in this local demo yet. Create one from Home first."
+            ? "No local lobby detected. Use In-Memory for same-process host testing or LiteNetLib for remote endpoint joins."
             : $"Current local demo join code: {activeJoinCode}";
-        StatusMessage = statusMessage ?? "Spectator join is fully wired in Phase 2 mock mode.";
-        this.joinLobby = () => joinLobby(Username, JoinCode, SelectedRole);
+        StatusMessage = statusMessage ?? "Join host-authoritative sessions using in-memory or LiteNetLib transport.";
+        this.joinLobby = () => joinLobby(Username, JoinCode, SelectedRole, HostAddress, ParsePort(), SelectedSessionMode);
         this.goHome = goHome;
 
         Roles = Enum.GetValues<JoinRole>();
+        SessionModes = Enum.GetValues<MultiplayerSessionMode>();
         JoinCommand = new RelayCommand(Join);
         BackCommand = new RelayCommand(GoHome);
     }
@@ -40,12 +44,23 @@ public sealed partial class JoinLobbyViewModel : ViewModelBase
     public IRelayCommand JoinCommand { get; }
 
     [ObservableProperty]
+    private string hostAddress;
+
+    [ObservableProperty]
+    private string hostPort;
+
+    [ObservableProperty]
     private string joinCode;
 
     public IReadOnlyList<JoinRole> Roles { get; }
 
+    public IReadOnlyList<MultiplayerSessionMode> SessionModes { get; }
+
     [ObservableProperty]
     private JoinRole selectedRole = JoinRole.Spectator;
+
+    [ObservableProperty]
+    private MultiplayerSessionMode selectedSessionMode;
 
     [ObservableProperty]
     private string statusMessage;
@@ -68,10 +83,21 @@ public sealed partial class JoinLobbyViewModel : ViewModelBase
 
         if (string.IsNullOrWhiteSpace(JoinCode))
         {
-            StatusMessage = "Enter the four-digit join code for the active local lobby.";
+            StatusMessage = "Enter the four-digit join code for the target lobby.";
+            return;
+        }
+
+        if (!int.TryParse(HostPort, out var hostPort) || hostPort <= 0 || hostPort > 65535)
+        {
+            StatusMessage = "Host port must be a value between 1 and 65535.";
             return;
         }
 
         joinLobby();
+    }
+
+    private int ParsePort()
+    {
+        return int.TryParse(HostPort, out var parsedPort) ? parsedPort : 18001;
     }
 }

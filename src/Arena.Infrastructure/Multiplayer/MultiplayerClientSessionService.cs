@@ -30,6 +30,11 @@ public sealed class MultiplayerClientSessionService : IDisposable
     public event EventHandler<string>? SessionClosed;
 
     /// <summary>
+    /// Raised when the host publishes combat state updates.
+    /// </summary>
+    public event EventHandler<SessionCombatStateSnapshot>? CombatStateUpdated;
+
+    /// <summary>
     /// Gets the latest host snapshot known to this client.
     /// </summary>
     public HostSessionSnapshot? CurrentSnapshot { get; private set; }
@@ -168,6 +173,42 @@ public sealed class MultiplayerClientSessionService : IDisposable
         return SendCommand(new StartTournamentCommandPayload());
     }
 
+    /// <summary>
+    /// Sends a team-assignment request for this participant.
+    /// </summary>
+    public SessionCommandResult AssignPlayerToTeam(Guid teamId)
+    {
+        EnsureConnected();
+        return SendCommand(new AssignPlayerToTeamCommandPayload(teamId));
+    }
+
+    /// <summary>
+    /// Sends one place-bet command to the host.
+    /// </summary>
+    public SessionCommandResult PlaceBet(string matchId, Guid predictedWinnerTeamId, int amount)
+    {
+        EnsureConnected();
+        return SendCommand(new PlaceBetCommandPayload(matchId, predictedWinnerTeamId, amount));
+    }
+
+    /// <summary>
+    /// Sends evolution choices for one team.
+    /// </summary>
+    public SessionCommandResult SubmitEvolution(Guid teamId, IEnumerable<SessionEvolutionChoiceSnapshot> choices)
+    {
+        EnsureConnected();
+        return SendCommand(new SubmitEvolutionCommandPayload(teamId, choices));
+    }
+
+    /// <summary>
+    /// Sends one participant input sample to the host combat authority.
+    /// </summary>
+    public SessionCommandResult SendCombatInput(long inputSequence, float meleeMoveX, float meleeMoveY, float rangedMoveX, float rangedMoveY)
+    {
+        EnsureConnected();
+        return SendCommand(new CombatInputCommandPayload(inputSequence, meleeMoveX, meleeMoveY, rangedMoveX, rangedMoveY));
+    }
+
     private void EnsureConnected()
     {
         if (!isConnected)
@@ -198,6 +239,11 @@ public sealed class MultiplayerClientSessionService : IDisposable
                 LastStatusMessage = closedPayload.Reason;
                 SessionClosed?.Invoke(this, closedPayload.Reason);
                 Dispose();
+                break;
+
+            case CombatSnapshotEventPayload combatPayload:
+                LastStatusMessage = "Received combat state update from host.";
+                CombatStateUpdated?.Invoke(this, combatPayload.CombatState);
                 break;
         }
     }

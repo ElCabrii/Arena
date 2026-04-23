@@ -377,6 +377,29 @@ public sealed class LiteNetLibMultiplayerSessionTransport : IMultiplayerSessionT
 
         switch (envelope.Payload)
         {
+            case AssignPlayerToTeamCommandPayload assignPlayer:
+                dto.TeamId = assignPlayer.TeamId;
+                break;
+
+            case PlaceBetCommandPayload placeBet:
+                dto.MatchId = placeBet.MatchId;
+                dto.TeamId = placeBet.PredictedWinnerTeamId;
+                dto.Amount = placeBet.Amount;
+                break;
+
+            case SubmitEvolutionCommandPayload submitEvolution:
+                dto.TeamId = submitEvolution.TeamId;
+                dto.EvolutionChoices = submitEvolution.Choices.ToArray();
+                break;
+
+            case CombatInputCommandPayload combatInput:
+                dto.InputSequence = combatInput.InputSequence;
+                dto.MeleeMoveX = combatInput.MeleeMoveX;
+                dto.MeleeMoveY = combatInput.MeleeMoveY;
+                dto.RangedMoveX = combatInput.RangedMoveX;
+                dto.RangedMoveY = combatInput.RangedMoveY;
+                break;
+
             case DisconnectCommandPayload disconnect:
                 dto.Reason = disconnect.Reason;
                 break;
@@ -387,6 +410,10 @@ public sealed class LiteNetLibMultiplayerSessionTransport : IMultiplayerSessionT
 
             case SessionClosedEventPayload closed:
                 dto.Reason = closed.Reason;
+                break;
+
+            case CombatSnapshotEventPayload combatSnapshot:
+                dto.CombatState = combatSnapshot.CombatState;
                 break;
         }
 
@@ -404,6 +431,11 @@ public sealed class LiteNetLibMultiplayerSessionTransport : IMultiplayerSessionT
             SessionPayloadType.DisconnectCommand => new DisconnectCommandPayload(dto.Reason ?? throw new InvalidOperationException("Disconnect reason is required.")),
             SessionPayloadType.SnapshotEvent => new SnapshotEventPayload(dto.Snapshot ?? throw new InvalidOperationException("Snapshot payload is required.")),
             SessionPayloadType.SessionClosedEvent => new SessionClosedEventPayload(dto.Reason ?? throw new InvalidOperationException("Close reason is required.")),
+            SessionPayloadType.AssignPlayerToTeamCommand => new AssignPlayerToTeamCommandPayload(dto.TeamId ?? throw new InvalidOperationException("Team id is required.")),
+            SessionPayloadType.PlaceBetCommand => new PlaceBetCommandPayload(dto.MatchId ?? throw new InvalidOperationException("Match id is required."), dto.TeamId ?? throw new InvalidOperationException("Predicted winner team id is required."), dto.Amount ?? throw new InvalidOperationException("Bet amount is required.")),
+            SessionPayloadType.SubmitEvolutionCommand => new SubmitEvolutionCommandPayload(dto.TeamId ?? throw new InvalidOperationException("Team id is required."), dto.EvolutionChoices ?? Array.Empty<SessionEvolutionChoiceSnapshot>()),
+            SessionPayloadType.CombatInputCommand => new CombatInputCommandPayload(dto.InputSequence ?? throw new InvalidOperationException("Input sequence is required."), dto.MeleeMoveX ?? 0f, dto.MeleeMoveY ?? 0f, dto.RangedMoveX ?? 0f, dto.RangedMoveY ?? 0f),
+            SessionPayloadType.CombatSnapshotEvent => new CombatSnapshotEventPayload(dto.CombatState ?? throw new InvalidOperationException("Combat state payload is required.")),
             _ => throw new InvalidOperationException($"Unsupported payload type '{dto.PayloadType}'.")
         };
 
@@ -665,6 +697,13 @@ public sealed class LiteNetLibMultiplayerSessionTransport : IMultiplayerSessionT
         var envelope = registeredHostSession!.CreateServerEnvelope(payload);
         var envelopeDto = ToEnvelopeDto(envelope);
 
+        SessionEnvelopeDto? combatEnvelopeDto = null;
+        if (snapshot.CombatState is not null)
+        {
+            var combatEnvelope = registeredHostSession.CreateServerEnvelope(new CombatSnapshotEventPayload(snapshot.CombatState));
+            combatEnvelopeDto = ToEnvelopeDto(combatEnvelope);
+        }
+
         NetPeer[] peers;
         lock (gate)
         {
@@ -674,6 +713,10 @@ public sealed class LiteNetLibMultiplayerSessionTransport : IMultiplayerSessionT
         foreach (var peer in peers)
         {
             SendWireMessage(peer, WireTypeServerEnvelope, string.Empty, envelopeDto);
+            if (combatEnvelopeDto is not null)
+            {
+                SendWireMessage(peer, WireTypeServerEnvelope, string.Empty, combatEnvelopeDto);
+            }
         }
     }
 
@@ -865,7 +908,27 @@ public sealed class LiteNetLibMultiplayerSessionTransport : IMultiplayerSessionT
 
         public string? Reason { get; set; }
 
+        public string? MatchId { get; set; }
+
+        public Guid? TeamId { get; set; }
+
+        public int? Amount { get; set; }
+
+        public long? InputSequence { get; set; }
+
+        public float? MeleeMoveX { get; set; }
+
+        public float? MeleeMoveY { get; set; }
+
+        public float? RangedMoveX { get; set; }
+
+        public float? RangedMoveY { get; set; }
+
+        public IReadOnlyList<SessionEvolutionChoiceSnapshot>? EvolutionChoices { get; set; }
+
         public HostSessionSnapshot? Snapshot { get; set; }
+
+        public SessionCombatStateSnapshot? CombatState { get; set; }
     }
 
     private sealed class Subscription : IDisposable

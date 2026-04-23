@@ -29,6 +29,12 @@
         <TextBox Text="{Binding JoinCode}"
                  MaxLength="4"
                  Watermark="4-digit code" />
+        <ComboBox ItemsSource="{Binding SessionModes}"
+            SelectedItem="{Binding SelectedSessionMode}" />
+        <TextBox Text="{Binding HostAddress}"
+           Watermark="Host address (for LiteNetLib mode)" />
+        <TextBox Text="{Binding HostPort}"
+           Watermark="Host port (for LiteNetLib mode)" />
         <ComboBox ItemsSource="{Binding Roles}"
                   SelectedItem="{Binding SelectedRole}" />
         <StackPanel Orientation="Horizontal"

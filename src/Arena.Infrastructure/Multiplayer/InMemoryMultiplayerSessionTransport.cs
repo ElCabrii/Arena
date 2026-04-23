@@ -80,7 +80,14 @@ public sealed class InMemoryMultiplayerSessionTransport : IMultiplayerSessionTra
         EventHandler<HostSessionSnapshot> snapshotHandler = (_, snapshot) =>
         {
             var envelope = hostSession.CreateServerEnvelope(new SnapshotEventPayload(snapshot));
-            DispatchToParticipants(snapshot.Participants.Select(participant => participant.ParticipantId), envelope);
+            var participantIds = snapshot.Participants.Select(participant => participant.ParticipantId).ToArray();
+            DispatchToParticipants(participantIds, envelope);
+
+            if (snapshot.CombatState is not null)
+            {
+                var combatEnvelope = hostSession.CreateServerEnvelope(new CombatSnapshotEventPayload(snapshot.CombatState));
+                DispatchToParticipants(participantIds, combatEnvelope);
+            }
         };
 
         EventHandler<string> closedHandler = (_, reason) =>

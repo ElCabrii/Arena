@@ -18,6 +18,12 @@ public sealed class GameHistoryRecordViewModel : ViewModelBase
         TopBettorSummary = $"{record.TopBettorName} · {record.TopBettorBalance}";
         TopBettorLabel = $"Top bettor: {TopBettorSummary}";
         TournamentSummary = record.TournamentSummary;
+        MatchSummaries = record.MatchSummaries;
+        BettorStandings = record.BettorStandings;
+        ParticipantUsers = record.ParticipantUsers;
+        ParticipantsLabel = record.ParticipantUsers.Count > 0
+            ? $"Participants: {string.Join(", ", record.ParticipantUsers)}"
+            : "Participants: not captured";
     }
 
     public string ChampionTeamName { get; }
@@ -39,4 +45,12 @@ public sealed class GameHistoryRecordViewModel : ViewModelBase
     public string TopBettorSummary { get; }
 
     public string TournamentSummary { get; }
+
+    public IReadOnlyList<string> MatchSummaries { get; }
+
+    public IReadOnlyList<string> BettorStandings { get; }
+
+    public IReadOnlyList<string> ParticipantUsers { get; }
+
+    public string ParticipantsLabel { get; }
 }

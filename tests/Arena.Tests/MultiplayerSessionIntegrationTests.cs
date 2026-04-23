@@ -216,6 +216,100 @@ public sealed class MultiplayerSessionIntegrationTests
         Assert.False(spectatorClient.IsConnected);
     }
 
+    [Fact]
+    public void FullRemoteRoundFlow_WhenUsingInMemoryTransport_ProcessesBetInputAndEvolution()
+    {
+        var (transport, host) = CreateHostEnvironment();
+        var playerClient = new MultiplayerClientSessionService(transport);
+        var spectatorWinningClient = new MultiplayerClientSessionService(transport);
+        var spectatorLosingClient = new MultiplayerClientSessionService(transport);
+
+        var playerJoin = playerClient.Join("PlayerOne", host.JoinCode, SessionParticipantRole.Player);
+        var winningJoin = spectatorWinningClient.Join("SpectatorWin", host.JoinCode, SessionParticipantRole.Spectator);
+        var losingJoin = spectatorLosingClient.Join("SpectatorLose", host.JoinCode, SessionParticipantRole.Spectator);
+
+        Assert.True(playerJoin.Accepted);
+        Assert.True(winningJoin.Accepted);
+        Assert.True(losingJoin.Accepted);
+        Assert.True(StartTournamentAsHost(transport, host).Succeeded);
+
+        var snapshot = host.GetSnapshot(host.HostParticipantId);
+        var openingMatch = Assert.Single(snapshot.Bracket!.Matches.Where(match => match.MatchId == "W1"));
+        var playerTeamId = openingMatch.TeamAId!.Value;
+        var enemyTeamId = openingMatch.TeamBId!.Value;
+
+        Assert.True(playerClient.AssignPlayerToTeam(playerTeamId).Succeeded);
+        Assert.True(spectatorWinningClient.PlaceBet("W1", playerTeamId, 200).Succeeded);
+        Assert.True(spectatorLosingClient.PlaceBet("W1", enemyTeamId, 100).Succeeded);
+        Assert.True(host.BeginRound("W1").Succeeded);
+
+        SessionCombatStateSnapshot? combatSnapshot = null;
+        playerClient.CombatStateUpdated += (_, update) => combatSnapshot = update;
+
+        Assert.True(playerClient.SendCombatInput(1, 1f, 0f, 0f, -1f).Succeeded);
+        Assert.True(host.CompleteRound(playerTeamId).Succeeded);
+
+        var postRoundSnapshot = host.GetSnapshot(host.HostParticipantId);
+        Assert.NotNull(combatSnapshot);
+        Assert.Contains(playerTeamId, postRoundSnapshot.PendingEvolutionTeamIds);
+        Assert.Empty(postRoundSnapshot.OpenBets);
+
+        var teamPlayers = postRoundSnapshot.Teams.Single(team => team.TeamId == playerTeamId).Players;
+        var evolutionChoices = teamPlayers
+            .Select(player => new SessionEvolutionChoiceSnapshot(player.PlayerId, $"{player.CurrentAbilityId}-v2", StatBuffType.DamageOutput))
+            .ToArray();
+
+        Assert.True(playerClient.SubmitEvolution(playerTeamId, evolutionChoices).Succeeded);
+
+        var settledSnapshot = host.GetSnapshot(host.HostParticipantId);
+        Assert.DoesNotContain(playerTeamId, settledSnapshot.PendingEvolutionTeamIds);
+
+        var winningBalance = settledSnapshot.SpectatorBalances.Single(balance => balance.SpectatorId == winningJoin.ParticipantId);
+        var losingBalance = settledSnapshot.SpectatorBalances.Single(balance => balance.SpectatorId == losingJoin.ParticipantId);
+        Assert.True(winningBalance.Balance > losingBalance.Balance);
+    }
+
+    [Fact]
+    public void LiteNetLibTransport_WhenHostAndClientRunLocally_AllowsJoinAndSnapshotResync()
+    {
+        var listenPort = Random.Shared.Next(20000, 23000);
+
+        using var hostTransport = new LiteNetLibMultiplayerSessionTransport(
+            new LiteNetLibTransportOptions
+            {
+                Mode = LiteNetLibTransportMode.Host,
+                ListenPort = listenPort,
+                HostPort = listenPort,
+                RequestTimeout = TimeSpan.FromSeconds(8)
+            });
+
+        var host = new MultiplayerHostSessionCoordinator(
+            new UserProfile(Guid.NewGuid(), "LiteHost"),
+            "4321",
+            CreateSeededTeams(),
+            new TournamentBracketService());
+
+        hostTransport.RegisterHost(host);
+
+        using var clientTransport = new LiteNetLibMultiplayerSessionTransport(
+            new LiteNetLibTransportOptions
+            {
+                Mode = LiteNetLibTransportMode.Client,
+                HostAddress = "127.0.0.1",
+                HostPort = listenPort,
+                RequestTimeout = TimeSpan.FromSeconds(8)
+            });
+
+        var client = new MultiplayerClientSessionService(clientTransport);
+
+        var joinResponse = client.Join("LiteSpectator", host.JoinCode, SessionParticipantRole.Spectator);
+        Assert.True(joinResponse.Accepted);
+
+        var snapshot = client.RequestResync();
+        Assert.Equal(host.SessionId, snapshot.SessionId);
+        Assert.Contains(snapshot.Participants, participant => participant.Username == "LiteSpectator");
+    }
+
     private static SessionCommandResult StartTournamentAsHost(
         InMemoryMultiplayerSessionTransport transport,
         MultiplayerHostSessionCoordinator host)

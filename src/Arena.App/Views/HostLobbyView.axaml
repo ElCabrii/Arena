@@ -31,6 +31,9 @@
             <TextBlock FontSize="15"
                        Foreground="#475569"
                        Text="{Binding HostName, StringFormat='Host: {0}'}" />
+            <TextBlock FontSize="14"
+                       Foreground="#64748B"
+                       Text="{Binding SessionModeLabel, StringFormat='Session mode: {0}'}" />
           </StackPanel>
           <Border Grid.Column="1"
                   Padding="18,14"
